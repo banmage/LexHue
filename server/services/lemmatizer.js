@@ -193,25 +193,46 @@ function ruleBasedStrip(word) {
  */
 function findLemma(word) {
   const lower = word.toLowerCase();
+
+  // Step 0: Clean possessive forms before any processing
+  // neighbor's → neighbor, friend's → friend, friends' → friends
+  let cleaned = lower;
+  if (cleaned.endsWith("'s")) {
+    cleaned = cleaned.slice(0, -2);
+  } else if (cleaned.endsWith("s'")) {
+    cleaned = cleaned.slice(0, -2) + 's';
+  } else if (cleaned.endsWith("'")) {
+    cleaned = cleaned.slice(0, -1);
+  }
+
   const lemmaMap = getLemmaMap();
 
-  // Step 1: Check lemma_map (irregular forms)
-  if (lemmaMap.has(lower)) {
-    const lemma = lemmaMap.get(lower);
+  // Step 1: Check lemma_map (irregular forms) - use cleaned word
+  const mapKey = lemmaMap.has(cleaned) ? cleaned : (lemmaMap.has(lower) ? lower : null);
+  if (mapKey) {
+    const lemma = lemmaMap.get(mapKey);
     const dictEntry = lookupInDict(lemma);
     if (dictEntry) {
       return { lemma, dictEntry, method: 'lemma_map' };
     }
   }
 
-  // Step 2: Check dictionary directly (word might already be a lemma)
-  const directEntry = lookupInDict(lower);
+  // Step 2: Check dictionary directly (cleaned word might already be a lemma)
+  const directEntry = lookupInDict(cleaned);
   if (directEntry) {
-    return { lemma: lower, dictEntry: directEntry, method: 'direct' };
+    return { lemma: cleaned, dictEntry: directEntry, method: 'direct' };
+  }
+
+  // Step 2b: Also try original lower (in case it was cleaned incorrectly)
+  if (cleaned !== lower) {
+    const lowerDirectEntry = lookupInDict(lower);
+    if (lowerDirectEntry) {
+      return { lemma: lower, dictEntry: lowerDirectEntry, method: 'direct' };
+    }
   }
 
   // Step 3: Rule-based suffix stripping
-  const candidates = ruleBasedStrip(word);
+  const candidates = ruleBasedStrip(cleaned);
   for (const candidate of candidates) {
     const dictEntry = lookupInDict(candidate);
     if (dictEntry) {
@@ -254,10 +275,110 @@ function addWordToDict({ lemma, pos = null, translation = null, standard_level =
   return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
 }
 
+/**
+ * Fetch word details from Free Dictionary API (https://dictionaryapi.dev/)
+ * Returns structured data or null if not found.
+ */
+async function fetchFromFreeDictionary(word) {
+  try {
+    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+    if (!response.ok) return null;
+    
+    const data = await response.json();
+    if (!Array.isArray(data) || data.length === 0) return null;
+    
+    const entry = data[0];
+    
+    // Extract phonetic
+    let phonetic = entry.phonetic || '';
+    if (!phonetic && entry.phonetics && entry.phonetics.length > 0) {
+      phonetic = entry.phonetics.find(p => p.text)?.text || '';
+    }
+    
+    // Extract US/UK phonetics
+    let phonetic_us = null, phonetic_uk = null;
+    if (entry.phonetics) {
+      for (const p of entry.phonetics) {
+        if (p.text) {
+          if (p.audio && p.audio.includes('-us')) phonetic_us = p.text;
+          else if (p.audio && p.audio.includes('-uk')) phonetic_uk = p.text;
+          else if (!phonetic_us && p.audio) phonetic_us = p.text;
+        }
+      }
+    }
+    
+    // Extract meanings - prefer common POS like conjunction, preposition, adverb
+    let pos = null, translation = null;
+    const commonPos = ['conjunction', 'preposition', 'adverb', 'pronoun', 'verb', 'noun', 'adjective'];
+    
+    if (entry.meanings && entry.meanings.length > 0) {
+      // First, try to find a meaning with common POS
+      let selectedMeaning = entry.meanings[0];
+      for (const posType of commonPos) {
+        const meaning = entry.meanings.find(m => m.partOfSpeech === posType);
+        if (meaning) {
+          selectedMeaning = meaning;
+          break;
+        }
+      }
+      
+      pos = selectedMeaning.partOfSpeech;
+      
+      if (selectedMeaning.definitions && selectedMeaning.definitions.length > 0) {
+        translation = selectedMeaning.definitions[0].definition;
+      }
+      
+      // If there are multiple meanings, combine them
+      if (entry.meanings.length > 1) {
+        const otherTranslations = [];
+        for (const meaning of entry.meanings) {
+          if (meaning !== selectedMeaning && meaning.definitions && meaning.definitions.length > 0) {
+            const def = meaning.definitions[0].definition;
+            if (def && !translation.includes(def)) {
+              otherTranslations.push(`${meaning.partOfSpeech}: ${def}`);
+            }
+          }
+        }
+        if (otherTranslations.length > 0) {
+          translation += '; ' + otherTranslations.join('; ');
+        }
+      }
+    }
+    
+    // Extract example sentences (up to 2)
+    const example_sentences = [];
+    if (entry.meanings) {
+      for (const meaning of entry.meanings) {
+        if (meaning.definitions) {
+          for (const def of meaning.definitions) {
+            if (def.example && example_sentences.length < 2) {
+              example_sentences.push(def.example);
+            }
+          }
+        }
+      }
+    }
+    
+    return {
+      word: entry.word,  // The canonical word form from API
+      phonetic: phonetic || null,
+      phonetic_us: phonetic_us || null,
+      phonetic_uk: phonetic_uk || null,
+      pos: pos || null,
+      translation: translation || null,
+      example_sentences: example_sentences.length > 0 ? example_sentences : null,
+    };
+  } catch (e) {
+    console.error('Free Dictionary API error:', e.message);
+    return null;
+  }
+}
+
 module.exports = {
   findLemma,
   addWordToDict,
   ruleBasedStrip,
   lookupInDict,
   getLemmaMap,
+  fetchFromFreeDictionary,
 };

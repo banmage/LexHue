@@ -132,7 +132,8 @@ function initUserDb() {
       is_custom_word INTEGER DEFAULT 0,
       mastered_at TEXT,
       ease_factor REAL,
-      interval_days INTEGER
+      interval_days INTEGER,
+      confirmed INTEGER DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_review ON user_vocab(last_reviewed_at, custom_strangeness);
     CREATE TABLE IF NOT EXISTS articles (

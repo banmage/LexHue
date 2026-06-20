@@ -6,21 +6,51 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [isOOV, setIsOOV] = useState(false);
+  const [currentStrangeness, setCurrentStrangeness] = useState(null);
+  const [showSuccess, setShowSuccess] = useState(false);
+  // OOV单词添加表单
+  const [oovForm, setOovForm] = useState({ translation: '', phonetic: '', pos: '' });
+  const [saving, setSaving] = useState(false);
+  const [autoFilled, setAutoFilled] = useState(false);
 
   const fetchDetail = useCallback(async () => {
-    if (!wordId && !lemma) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const id = wordId || lemma;
-      const data = await api.get(`/dictionary/${id}`);
-      setDetail(data?.data || data);
-    } catch (err) {
-      setError(err.message);
-    } finally {
+    const lookupId = wordId || lemma || token?.text;
+    if (!lookupId) {
+      setIsOOV(true);
+      setCurrentStrangeness(token?.strangeness || null);
+      setLoading(false);
+      return;
+    }
+
+    if (wordId) {
+      setLoading(true);
+      setError(null);
+      setIsOOV(false);
+      try {
+        const data = await api.get(`/dictionary/${lookupId}`);
+        const result = data?.data || data;
+        if (result && result.word_id) {
+          setDetail(result);
+          setIsOOV(false);
+        } else {
+          setDetail(null);
+          setIsOOV(true);
+        }
+      } catch (err) {
+        setDetail(null);
+        setIsOOV(true);
+      } finally {
+        setCurrentStrangeness(token?.strangeness || null);
+        setLoading(false);
+      }
+    } else {
+      setDetail(null);
+      setIsOOV(true);
+      setCurrentStrangeness(token?.strangeness || null);
       setLoading(false);
     }
-  }, [wordId, lemma]);
+  }, [wordId, lemma, token]);
 
   useEffect(() => {
     fetchDetail();
@@ -41,15 +71,80 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
   const handleStrangenessChange = useCallback(async (direction) => {
     if (!wordId) return;
     try {
-      const result = await api.put(`/vocab/${wordId}/strangeness`, { direction });
+      const result = await api.put(`/vocab/${wordId}/strangeness`, { direction, current_strangeness: currentStrangeness });
+      if (result?.data?.newStrangeness !== undefined) {
+        setCurrentStrangeness(result.data.newStrangeness);
+      } else if (currentStrangeness !== null) {
+        if (direction === 'down') {
+          setCurrentStrangeness(Math.max(1, currentStrangeness - 1));
+        } else if (direction === 'up') {
+          setCurrentStrangeness(Math.min(9, currentStrangeness + 1));
+        }
+      }
+      setShowSuccess(true);
       onStrangenessChange && onStrangenessChange(result);
-      fetchDetail();
     } catch (err) {
       // 错误已在拦截器处理
     }
-  }, [wordId, onStrangenessChange, fetchDetail]);
+  }, [wordId, onStrangenessChange, currentStrangeness]);
+
+  // 添加OOV单词到用户词典
+  const handleAddToDictionary = async () => {
+    if (!token.text) return;
+    setSaving(true);
+    try {
+      await api.post('/vocab/custom', {
+        word_id: token.text,
+        translation: oovForm.translation,
+        phonetic: oovForm.phonetic,
+        pos: oovForm.pos,
+      });
+      // 刷新页面数据
+      onStrangenessChange && onStrangenessChange();
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // 从Free Dictionary API自动填充
+  const handleAutoFill = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await api.post('/dictionary/auto-add', {
+        word: token.text,
+        auto_fill: true,
+      });
+      if (result?.success && result?.data) {
+        const data = result.data;
+        setOovForm({
+          translation: data.translation || '',
+          phonetic: data.phonetic || '',
+          pos: data.pos || '',
+        });
+        setAutoFilled(true);
+      } else {
+        setError('词典API中没有找到该词的释义，请手动输入');
+      }
+    } catch (err) {
+      setError('自动填充失败，请手动输入');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   if (!token) return null;
+
+  // 在线词典搜索链接
+  const searchWord = token.text || lemma || wordId;
+  const onlineDicts = [
+    { name: 'Youdao', url: `https://www.youdao.com/result?word=${encodeURIComponent(searchWord)}&lang=en` },
+    { name: 'Cambridge', url: `https://dictionary.cambridge.org/dictionary/english/${encodeURIComponent(searchWord)}` },
+    { name: 'Merriam-Webster', url: `https://www.merriam-webster.com/dictionary/${encodeURIComponent(searchWord)}` },
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
@@ -69,17 +164,166 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
             </button>
           </div>
 
-          {loading && (
+          {/* 调整成功后的简化显示 */}
+          {showSuccess && (
+            <div className="text-center py-8">
+              <div className="text-6xl mb-4">✓</div>
+              <h2 className="text-2xl font-bold mb-2">{token.text}</h2>
+              <p className="text-gray-600 dark:text-gray-400 mb-4">
+                {detail ? '陌生度调整成功' : '添加到词典成功'}
+              </p>
+              {currentStrangeness !== null && (
+                <p className="text-lg">
+                  当前陌生度: <strong className="text-blue-600 dark:text-blue-400">{currentStrangeness}</strong>
+                </p>
+              )}
+              <button
+                onClick={onClose}
+                className="mt-6 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              >
+                关闭
+              </button>
+            </div>
+          )}
+
+          {!showSuccess && loading && (
             <div className="flex items-center justify-center py-8">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
             </div>
           )}
 
-          {error && (
+          {!showSuccess && error && (
             <div className="text-red-500 text-center py-4">{error}</div>
           )}
 
-          {detail && !loading && (
+          {/* OOV单词添加界面 */}
+          {!showSuccess && isOOV && !loading && (
+            <div className="space-y-4">
+              <div className="bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-200 dark:border-yellow-700 rounded-lg p-4">
+                <p className="text-yellow-800 dark:text-yellow-200 text-sm mb-3">
+                  ⚠️ 当前单词不在词典中。你可以手动添加。
+                </p>
+
+                {/* 在线词典链接 */}
+                <div className="mb-4">
+                  <label className="text-sm text-gray-500 dark:text-gray-400 block mb-2">在线查询（点击打开）</label>
+                  <div className="flex flex-wrap gap-2">
+                    {onlineDicts.map((dict) => (
+                      <a
+                        key={dict.name}
+                        href={dict.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                      >
+                        {dict.name} →
+                      </a>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 添加表单 */}
+                <div className="space-y-3">
+                  <button
+                    onClick={handleAutoFill}
+                    disabled={loading}
+                    className="w-full px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+                  >
+                    {loading ? (
+                      <>
+                        <span className="animate-spin">⏳</span>
+                        获取中...
+                      </>
+                    ) : (
+                      <>{autoFilled ? '🔄 重新填写' : '🔮 自动从词典API填充'}</>
+                    )}
+                  </button>
+                  <div className="text-center text-xs text-gray-500 dark:text-gray-400">或手动输入以下信息</div>
+                  <div>
+                    <label className="text-sm text-gray-500 dark:text-gray-400">中文释义 *</label>
+                    <input
+                      type="text"
+                      value={oovForm.translation}
+                      onChange={(e) => setOovForm({ ...oovForm, translation: e.target.value })}
+                      placeholder="输入中文释义"
+                      className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-500 dark:text-gray-400">音标（可选）</label>
+                    <input
+                      type="text"
+                      value={oovForm.phonetic}
+                      onChange={(e) => setOovForm({ ...oovForm, phonetic: e.target.value })}
+                      placeholder="如: /test/"
+                      className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-500 dark:text-gray-400">词性（可选）</label>
+                    <select
+                      value={oovForm.pos}
+                      onChange={(e) => setOovForm({ ...oovForm, pos: e.target.value })}
+                      className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    >
+                      <option value="">选择词性</option>
+                      <option value="n.">名词 (n.)</option>
+                      <option value="v.">动词 (v.)</option>
+                      <option value="adj.">形容词 (adj.)</option>
+                      <option value="adv.">副词 (adv.)</option>
+                      <option value="prep.">介词 (prep.)</option>
+                      <option value="conj.">连词 (conj.)</option>
+                      <option value="pron.">代词 (pron.)</option>
+                      <option value="num.">数词 (num.)</option>
+                      <option value="det.">限定词 (det.)</option>
+                      <option value="phr.">短语 (phr.)</option>
+                    </select>
+                  </div>
+                  <button
+                    onClick={handleAddToDictionary}
+                    disabled={!oovForm.translation.trim() || saving}
+                    className="w-full px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {saving ? '保存中...' : '添加到词典'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 陌生度操作（即使OOV也允许标记） */}
+              {currentStrangeness !== null && (
+                <div className="flex items-center gap-3 pt-2 border-t border-gray-200 dark:border-gray-700">
+                  <span className="text-sm text-gray-500 dark:text-gray-400">
+                    当前陌生度: <strong>{currentStrangeness}</strong>
+                  </span>
+                  <div className="flex gap-2 ml-auto">
+                    <button
+                      onClick={() => handleStrangenessChange('down')}
+                      disabled={currentStrangeness <= 1}
+                      className="px-3 py-1 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                      降低陌生度 ↓
+                    </button>
+                    <button
+                      onClick={() => handleStrangenessChange('keep')}
+                      className="px-3 py-1 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                    >
+                      保持不变
+                    </button>
+                    <button
+                      onClick={() => handleStrangenessChange('up')}
+                      disabled={currentStrangeness >= 9}
+                      className="px-3 py-1 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                      提高陌生度 ↑
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 词典中存在的单词 */}
+          {!showSuccess && detail && !loading && (
             <div className="space-y-4">
               {/* 音标和发音 */}
               {(detail.phonetic_us || detail.phonetic_uk) && (
@@ -119,10 +363,10 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                 </div>
               )}
 
-              {/* 标准等级 */}
+              {/* 难度级别 */}
               {detail.standard_level && (
                 <div>
-                  <label className="text-sm text-gray-500 dark:text-gray-400">标准等级</label>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">难度级别</label>
                   <p className="mt-1">{detail.standard_level}</p>
                 </div>
               )}
@@ -152,25 +396,31 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
               )}
 
               {/* 陌生度操作 */}
-              {token.strangeness && (
+              {currentStrangeness !== null && (
                 <div className="flex items-center gap-3 pt-2 border-t border-gray-200 dark:border-gray-700">
                   <span className="text-sm text-gray-500 dark:text-gray-400">
-                    当前陌生度: <strong>{token.strangeness}</strong>
+                    当前陌生度: <strong>{currentStrangeness}</strong>
                   </span>
                   <div className="flex gap-2 ml-auto">
                     <button
                       onClick={() => handleStrangenessChange('down')}
-                      disabled={token.strangeness <= 1}
+                      disabled={currentStrangeness <= 1}
                       className="px-3 py-1 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
-                      降低难度 ↓
+                      降低陌生度 ↓
+                    </button>
+                    <button
+                      onClick={() => handleStrangenessChange('keep')}
+                      className="px-3 py-1 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                    >
+                      保持不变
                     </button>
                     <button
                       onClick={() => handleStrangenessChange('up')}
-                      disabled={token.strangeness >= 9}
+                      disabled={currentStrangeness >= 9}
                       className="px-3 py-1 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
-                      提高难度 ↑
+                      提高陌生度 ↑
                     </button>
                   </div>
                 </div>

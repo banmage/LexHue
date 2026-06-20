@@ -338,5 +338,7 @@
   {"inflected_form":"develops","lemma":"develop"},
   {"inflected_form":"well-known","lemma":"well-known"},
   {"inflected_form":"so-called","lemma":"so-called"},
-  {"inflected_form":"up-to-date","lemma":"up-to-date"}
+  {"inflected_form":"up-to-date","lemma":"up-to-date"},
+  {"inflected_form":"children","lemma":"child"},
+  {"inflected_form":"childs","lemma":"child"}
 ]

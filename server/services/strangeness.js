@@ -51,14 +51,14 @@ function calcStrangeness({ word_id, standard_level, is_phrase = false, userVocab
 
   // Strict mode
   if (initMode === 'strict') {
-    if (standard_level <= user_level) {
+    if (standard_level <= userLevel) {
       return { strangeness: 1, source: 'null' };
     }
     return { strangeness: 9, source: 'null' };
   }
 
   // Gradient mode
-  const diff = standard_level - user_level;
+  const diff = standard_level - userLevel;
   if (diff <= 0) return { strangeness: 1, source: 'null' };
   if (diff === 1) return { strangeness: 5, source: 'null' };
   if (diff === 2) return { strangeness: 7, source: 'null' };

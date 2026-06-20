@@ -12,7 +12,114 @@ const express = require('express');
 const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const { getUserDbWithAttach } = require('../database/connection');
-const { findLemma, addWordToDict } = require('../services/lemmatizer');
+const { findLemma, addWordToDict, fetchFromFreeDictionary, lookupInDict, getLemmaMap, ruleBasedStrip } = require('../services/lemmatizer');
+
+/**
+ * Clean inflected word to get a cleaner form for API lookup.
+ * 
+ * Strategy: Be conservative! Only strip obvious affixes.
+ * - Possessive 's: neighbor's → neighbor
+ * - Common suffixes only if the base form is likely valid
+ * 
+ * We do NOT blindly strip -s plural endings because many words 
+ * end in -s legitimately (physics, diabetes, bus, etc.)
+ */
+function cleanWordForApi(word) {
+  let cleaned = word.toLowerCase();
+  
+  // Step 1: Remove possessive markers ONLY
+  // neighbor's → neighbor, friend's → friend
+  if (cleaned.endsWith("'s")) {
+    return cleaned.slice(0, -2);
+  }
+  
+  // friends' → friends (remove apostrophe, keep s)
+  if (cleaned.endsWith("s'")) {
+    return cleaned.slice(0, -2) + 's';
+  }
+  
+  // Handle standalone apostrophe at end (malformed input like "neighbor'")
+  if (cleaned.endsWith("'")) {
+    return cleaned.slice(0, -1);
+  }
+  
+  // Step 2: Remove common suffixes ONLY for verb/adjective forms
+  // These are safe because they indicate word class, not just letter patterns
+  const suffixPatterns = [
+    { suffix: 'ness$', replacement: '' },      // happiness → happy
+    { suffix: 'ment$', replacement: '' },      // development → develop  
+    { suffix: 'tion$', replacement: 'e' },     // action → act
+    { suffix: 'sion$', replacement: 'e' },     // decision → decide
+    { suffix: 'ing$', replacement: '' },      // running → run
+    { suffix: 'ed$', replacement: '' },       // walked → walk
+    { suffix: 'ly$', replacement: '' },       // happily → happy
+    { suffix: 'ful$', replacement: '' },        // beautiful → beautif...
+    { suffix: 'less$', replacement: '' },      // homeless → home
+    { suffix: 'able$', replacement: '' },      // readable → read
+    { suffix: 'ible$', replacement: '' },     // terrible → terrib...
+  ];
+  
+  for (const { suffix, replacement } of suffixPatterns) {
+    const regex = new RegExp(suffix);
+    if (regex.test(cleaned)) {
+      const base = cleaned.replace(new RegExp(suffix), replacement);
+      // Only return if base is at least 3 chars (to avoid edge cases)
+      if (base.length >= 3) {
+        return base;
+      }
+    }
+  }
+  
+  // Step 3: Handle -es plural ONLY for common verb forms
+  // watches → watch, boxes → box
+  // But NOT for words that look like they might be legitimate standalone words
+  if (cleaned.endsWith('es') && cleaned.length > 5) {
+    const base = cleaned.slice(0, -2);
+    // Only strip -es if base is at least 4 chars and doesn't look unusual
+    // e.g., "games" → "gam" (bad), "watches" → "watch" (good)
+    if (base.length >= 4 && !/[aeiou]{2}$/.test(base)) {
+      // Avoid stripping from words that end in vowel+consonant patterns
+      // This is heuristic and imperfect
+      return base;
+    }
+  }
+  
+  // For -s plural: DO NOT blindly strip!
+  // "physics", "diabetes", "bus" are valid words, not plurals
+  // Only strip if we have strong reason to believe it's a plural
+  // For now, return the original word - let API/dict decide
+  
+  return cleaned;
+}
+
+/**
+ * Conservative lemma lookup: only checks lemma_map and direct dictionary lookup.
+ * Does NOT apply ruleBasedStrip (which can incorrectly strip -s from words like "physics").
+ *
+ * Returns { lemma, dictEntry, method } where dictEntry may be null if the lemma
+ * is known (via lemma_map) but not yet in the local dictionary.
+ * Returns null only if no mapping is known and word is not in dictionary.
+ */
+function findLemmaConservative(word) {
+  const lower = word.toLowerCase();
+  const lemmaMap = getLemmaMap();
+
+  // Step 1: Check lemma_map (irregular forms: was → be, children → child, running → run)
+  if (lemmaMap.has(lower)) {
+    const lemma = lemmaMap.get(lower);
+    const dictEntry = lookupInDict(lemma);
+    // Return even if dictEntry is null — caller will use the known lemma for API lookup
+    return { lemma, dictEntry, method: 'lemma_map' };
+  }
+
+  // Step 2: Check dictionary directly (word might already be a lemma)
+  const directEntry = lookupInDict(lower);
+  if (directEntry) {
+    return { lemma: lower, dictEntry: directEntry, method: 'direct' };
+  }
+
+  return null;
+}
 
 /**
  * Estimate standard level for an unknown word based on heuristics.
@@ -38,66 +145,198 @@ function estimateStandardLevel(word) {
 }
 
 // POST /api/dictionary/auto-add - Auto-add a word from user selection
-router.post('/auto-add', (req, res, next) => {
+// Priority: lemma_map → local dictionary → API (if online) → ruleBasedStrip → add new
+router.post('/auto-add', async (req, res, next) => {
   try {
-    const { word, strangeness } = req.body;
+    const { word, strangeness, auto_fill } = req.body;
     if (!word) {
       const err = new Error('word is required'); err.type = 'validation'; throw err;
     }
 
     const lower = word.toLowerCase();
 
-    // Try to find lemma using the lemmatizer
-    const lemmaResult = findLemma(lower);
+    // =========================================================================
+    // STEP 1: Conservative lookup (lemma_map + direct dictionary lookup)
+    // Does NOT apply ruleBasedStrip to avoid incorrect stripping like physics → physic
+    // =========================================================================
+    const conservativeResult = findLemmaConservative(lower);
 
-    if (lemmaResult && lemmaResult.dictEntry) {
-      // Found in dictionary (via lemma_map, direct lookup, or rule-based)
+    if (conservativeResult && conservativeResult.dictEntry) {
+      // Found in local dictionary - return directly (works offline)
+      const entry = conservativeResult.dictEntry;
       return res.json({
         success: true,
         data: {
-          word_id: lemmaResult.dictEntry.word_id,
-          lemma: lemmaResult.dictEntry.lemma,
-          standard_level: lemmaResult.dictEntry.standard_level,
-          method: lemmaResult.method,
+          word_id: entry.word_id,
+          lemma: entry.lemma,
+          standard_level: entry.standard_level,
+          method: conservativeResult.method,
           already_existed: true,
+          translation: entry.translation,
+          phonetic: entry.phonetic_us || entry.phonetic_uk,
+          phonetic_us: entry.phonetic_us,
+          phonetic_uk: entry.phonetic_uk,
+          pos: entry.pos,
         },
         error: null,
       });
     }
 
-    // Word not in dictionary — determine best lemma to add
-    let lemma;
-    let method;
-
-    if (lemmaResult) {
-      // Lemmatizer found a candidate lemma (via rules) but it's not in dict
-      lemma = lemmaResult.lemma;
-      method = 'rule_derived';
-    } else {
-      // Completely unknown — use the word itself
-      lemma = lower;
-      method = 'raw';
+    // =========================================================================
+    // STEP 2: Not found locally - try Free Dictionary API (if online)
+    // If lemma_map gave us a known lemma (e.g., running → run), use the lemma
+    // for API lookup instead of the inflected form.
+    // =========================================================================
+    let apiData = null;
+    if (auto_fill) {
+      // Use known lemma from lemma_map if available, otherwise use original word
+      const wordForApi = (conservativeResult && conservativeResult.lemma)
+        ? conservativeResult.lemma
+        : lower;
+      apiData = await fetchFromFreeDictionary(wordForApi);
     }
 
-    // Check if this lemma already exists in dictionary
-    const db = getUserDbWithAttach();
-    const existing = db.prepare('SELECT * FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE').get(lemma);
-    if (existing) {
+    if (apiData) {
+      // API found the word - check if it's already in local dictionary
+      const db = getUserDbWithAttach();
+      const apiWordEntry = db.prepare('SELECT * FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE').get(apiData.word);
+
+      if (apiWordEntry) {
+        // API word exists in local dict - update with fresh API data and return
+        db.prepare(
+          'UPDATE dict.dictionary SET translation = COALESCE(?, translation), pos = COALESCE(?, pos), phonetic_us = COALESCE(?, phonetic_us), phonetic_uk = COALESCE(?, phonetic_uk), example_sentences = COALESCE(?, example_sentences) WHERE word_id = ?'
+        ).run(apiData.translation, apiData.pos, apiData.phonetic_us, apiData.phonetic_uk, apiData.example_sentences ? JSON.stringify(apiData.example_sentences) : null, apiWordEntry.word_id);
+
+        return res.json({
+          success: true,
+          data: {
+            word_id: apiWordEntry.word_id,
+            lemma: apiWordEntry.lemma,
+            standard_level: apiWordEntry.standard_level,
+            method: 'api_matched',
+            already_existed: true,
+            translation: apiData.translation || apiWordEntry.translation,
+            phonetic: apiData.phonetic || apiWordEntry.phonetic_us || apiWordEntry.phonetic_uk,
+            phonetic_us: apiData.phonetic_us || apiWordEntry.phonetic_us,
+            phonetic_uk: apiData.phonetic_uk || apiWordEntry.phonetic_uk,
+            pos: apiData.pos || apiWordEntry.pos,
+            example_sentences: apiData.example_sentences || apiWordEntry.example_sentences,
+          },
+          error: null,
+        });
+      }
+
+      // API word not in local dict - add it as new entry
+      const entryData = {
+        lemma: apiData.word,
+        pos: apiData.pos || null,
+        translation: apiData.translation || null,
+        standard_level: estimateStandardLevel(apiData.word),
+      };
+      const newEntry = addWordToDict(entryData);
+
+      // Update with phonetic info if available
+      if (apiData.phonetic_us || apiData.phonetic_uk || apiData.example_sentences) {
+        db.prepare(`
+          UPDATE dict.dictionary
+          SET phonetic_us = COALESCE(?, phonetic_us),
+              phonetic_uk = COALESCE(?, phonetic_uk),
+              example_sentences = COALESCE(?, example_sentences)
+          WHERE word_id = ?
+        `).run(
+          apiData.phonetic_us,
+          apiData.phonetic_uk,
+          apiData.example_sentences ? JSON.stringify(apiData.example_sentences) : null,
+          newEntry.word_id
+        );
+      }
+
       return res.json({
         success: true,
         data: {
-          word_id: existing.word_id,
-          lemma: existing.lemma,
-          standard_level: existing.standard_level,
-          method: 'existing_lemma',
-          already_existed: true,
+          word_id: newEntry.word_id,
+          lemma: newEntry.lemma,
+          standard_level: newEntry.standard_level,
+          method: 'api_new',
+          already_existed: false,
+          auto_filled: true,
+          translation: apiData.translation,
+          phonetic: apiData.phonetic,
+          phonetic_us: apiData.phonetic_us,
+          phonetic_uk: apiData.phonetic_uk,
+          pos: apiData.pos,
+          example_sentences: apiData.example_sentences,
         },
         error: null,
       });
     }
 
-    // Add new entry with estimated level
-    const entry = addWordToDict({ lemma, standard_level: estimateStandardLevel(lemma) });
+    // =========================================================================
+    // STEP 3: Not found locally and API unavailable/failed
+    // Apply ruleBasedStrip and cleanWordForApi as last resort
+    // =========================================================================
+
+    // First try cleanWordForApi for possessive forms (neighbor's → neighbor)
+    const cleanedWord = cleanWordForApi(lower);
+    if (cleanedWord !== lower) {
+      const db = getUserDbWithAttach();
+      const cleanedEntry = db.prepare('SELECT * FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE').get(cleanedWord);
+      if (cleanedEntry) {
+        return res.json({
+          success: true,
+          data: {
+            word_id: cleanedEntry.word_id,
+            lemma: cleanedEntry.lemma,
+            standard_level: cleanedEntry.standard_level,
+            method: 'possessive_cleaned',
+            already_existed: true,
+            translation: cleanedEntry.translation,
+            phonetic: cleanedEntry.phonetic_us || cleanedEntry.phonetic_uk,
+            phonetic_us: cleanedEntry.phonetic_us,
+            phonetic_uk: cleanedEntry.phonetic_uk,
+            pos: cleanedEntry.pos,
+          },
+          error: null,
+        });
+      }
+    }
+
+    // Try ruleBasedStrip for common suffixes (running → run, watched → watch)
+    const candidates = ruleBasedStrip(lower);
+    for (const candidate of candidates) {
+      const db = getUserDbWithAttach();
+      const dictEntry = db.prepare('SELECT * FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE').get(candidate);
+      if (dictEntry) {
+        return res.json({
+          success: true,
+          data: {
+            word_id: dictEntry.word_id,
+            lemma: dictEntry.lemma,
+            standard_level: dictEntry.standard_level,
+            method: 'rule_stripped',
+            already_existed: true,
+            translation: dictEntry.translation,
+            phonetic: dictEntry.phonetic_us || dictEntry.phonetic_uk,
+            phonetic_us: dictEntry.phonetic_us,
+            phonetic_uk: dictEntry.phonetic_uk,
+            pos: dictEntry.pos,
+          },
+          error: null,
+        });
+      }
+    }
+
+    // =========================================================================
+    // STEP 4: Still not found - add as new word with best guess lemma
+    // =========================================================================
+    const bestLemma = candidates.length > 0 ? candidates[0] : (cleanedWord !== lower ? cleanedWord : lower);
+    const entryData = {
+      lemma: bestLemma,
+      pos: null,
+      translation: null,
+      standard_level: estimateStandardLevel(bestLemma),
+    };
+    const entry = addWordToDict(entryData);
 
     res.json({
       success: true,
@@ -105,8 +344,14 @@ router.post('/auto-add', (req, res, next) => {
         word_id: entry.word_id,
         lemma: entry.lemma,
         standard_level: entry.standard_level,
-        method: method,
+        method: candidates.length > 0 ? 'rule_derived_new' : (cleanedWord !== lower ? 'cleaned_new' : 'raw'),
         already_existed: false,
+        auto_filled: false,
+        translation: null,
+        phonetic: null,
+        phonetic_us: null,
+        phonetic_uk: null,
+        pos: null,
       },
       error: null,
     });

@@ -7,11 +7,11 @@ import ColorLegend from '../components/ColorLegend';
 
 // 陌生度颜色配置
 const STRANGENESS_CONFIG = {
-  1: { label: '已掌握', color: 'bg-gray-300 dark:bg-gray-600', textColor: 'text-gray-700 dark:text-gray-300', dot: 'bg-gray-400' },
-  3: { label: '基本认识', color: 'bg-green-200 dark:bg-green-800', textColor: 'text-green-700 dark:text-green-300', dot: 'bg-green-500' },
-  5: { label: '有些陌生', color: 'bg-yellow-200 dark:bg-yellow-700', textColor: 'text-yellow-700 dark:text-yellow-300', dot: 'bg-yellow-500' },
-  7: { label: '比较陌生', color: 'bg-orange-200 dark:bg-orange-700', textColor: 'text-orange-700 dark:text-orange-300', dot: 'bg-orange-500' },
-  9: { label: '完全不认识', color: 'bg-red-200 dark:bg-red-800', textColor: 'text-red-700 dark:text-red-300', dot: 'bg-red-500' },
+  1: { label: '已掌握', bgColor: 'bg-gray-300 dark:bg-gray-600', fgColor: 'text-gray-700 dark:text-gray-300', dot: 'bg-gray-400' },
+  3: { label: '基本认识', bgColor: 'bg-cyan-200 dark:bg-cyan-800', fgColor: 'text-cyan-600 dark:text-cyan-400', dot: 'bg-cyan-500' },
+  5: { label: '有些陌生', bgColor: 'bg-amber-200 dark:bg-amber-700', fgColor: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
+  7: { label: '比较陌生', bgColor: 'bg-violet-200 dark:bg-violet-700', fgColor: 'text-violet-600 dark:text-violet-400', dot: 'bg-violet-500' },
+  9: { label: '完全不认识', bgColor: 'bg-rose-200 dark:bg-rose-800', fgColor: 'text-rose-600 dark:text-rose-400', dot: 'bg-rose-500' },
 };
 
 export default function Reading() {
@@ -24,10 +24,25 @@ export default function Reading() {
   const [showVocabPopup, setShowVocabPopup] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // 用户已确认的单词 ID 集合（用于区分前景色/背景色显示）
+  const [confirmedWordIds, setConfirmedWordIds] = useState(new Set());
 
   // 划选标注陌生度
   const [selectionMenu, setSelectionMenu] = useState(null);
   const articleRef = useRef(null);
+
+  // 加载用户已确认的词汇（confirmed = 1）
+  const loadConfirmedWords = useCallback(async () => {
+    try {
+      const data = await api.get('/vocab?page=1&limit=10000');
+      const vocabList = data?.data || data || [];
+      // 只有 confirmed = 1 的词才显示为前景色
+      const confirmedIds = new Set(vocabList.filter(v => v.confirmed === 1 || v.confirmed === true).map(v => v.word_id));
+      setConfirmedWordIds(confirmedIds);
+    } catch (e) {
+      console.error('Failed to load confirmed words:', e);
+    }
+  }, []);
 
   const loadArticle = useCallback(async () => {
     setLoading(true);
@@ -46,7 +61,8 @@ export default function Reading() {
 
   useEffect(() => {
     loadArticle();
-  }, [loadArticle]);
+    loadConfirmedWords();
+  }, [loadArticle, loadConfirmedWords]);
 
   // 统计各陌生度的词汇数量（按唯一 word_id 去重）
   const strangenessCounts = React.useMemo(() => {
@@ -71,7 +87,8 @@ export default function Reading() {
 
   const handleStrangenessChange = useCallback(() => {
     loadArticle();
-  }, [loadArticle]);
+    loadConfirmedWords();
+  }, [loadArticle, loadConfirmedWords]);
   // 鼠标划选处理
   const handleMouseUp = useCallback((e) => {
     if (e.target.closest('[data-selection-menu]')) return;
@@ -122,18 +139,7 @@ export default function Reading() {
     }
 
     // 扩展选区边界到完整单词
-    const articleText = article.content;
-
-    // 向前扩展：如果 startChar 前面是字母，向前扩展到单词开头
-    while (startChar > 0 && /[a-zA-Z]/.test(articleText[startChar - 1])) {
-      startChar--;
-    }
-    // 向后扩展：如果 endChar 后面是字母，向后扩展到单词结尾
-    while (endChar < articleText.length && /[a-zA-Z]/.test(articleText[endChar])) {
-      endChar++;
-    }
-
-    const expandedText = articleText.slice(startChar, endChar);
+    const expandedText = article?.content?.slice(startChar, endChar);
     if (!expandedText || expandedText.trim().length === 0) {
       setSelectionMenu(null);
       return;
@@ -148,7 +154,7 @@ export default function Reading() {
       startChar,
       endChar,
     });
-  }, [article.content]);
+  }, [article]);
   // 划选后设置陌生度
   const handleSelectionStrangeness = useCallback(async (strangeness) => {
     if (!selectionMenu) return;
@@ -227,7 +233,7 @@ export default function Reading() {
         >
           {tokens.length > 0 ? (
             <div className="whitespace-pre-wrap">
-              {renderTokens(tokens, annotations, handleTokenClick)}
+              {renderTokens(tokens, annotations, handleTokenClick, confirmedWordIds)}
             </div>
           ) : (
             <p className="whitespace-pre-wrap">{article?.content}</p>

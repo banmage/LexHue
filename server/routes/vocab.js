@@ -154,31 +154,52 @@ router.get('/:word_id', (req, res, next) => {
 // PUT /api/vocab/:word_id/strangeness - Adjust strangeness
 router.put('/:word_id/strangeness', (req, res, next) => {
   try {
-    const { direction } = req.body;
-    if (!direction || !['up', 'down'].includes(direction)) {
-      const err = new Error('direction must be "up" or "down"'); err.type = 'validation'; throw err;
+    const { direction, current_strangeness } = req.body;
+    if (!direction || !['up', 'down', 'keep'].includes(direction)) {
+      const err = new Error('direction must be "up", "down", or "keep"'); err.type = 'validation'; throw err;
     }
 
     const db = getUserDbWithAttach();
-    const record = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(req.params.word_id);
-    if (!record) { const err = new Error('Word not found in user vocabulary'); err.type = 'not_found'; throw err; }
+    let record = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(req.params.word_id);
+    let currentValue = record ? record.custom_strangeness : (current_strangeness || 9);
 
-    const newStrangeness = adjustStrangeness(record.custom_strangeness, direction);
-    if (newStrangeness === null) { const err = new Error('Cannot adjust strangeness further'); err.type = 'validation'; throw err; }
+    // 如果单词不在 user_vocab 中，先从词典获取标准等级
+    let standardLevel = null;
+    if (!record) {
+      const dictRow = db.prepare('SELECT standard_level FROM dict.dictionary WHERE word_id = ?').get(req.params.word_id);
+      if (dictRow) {
+        standardLevel = dictRow.standard_level;
+      }
+    }
 
     const now = new Date().toISOString();
     const logId = uuidv4();
+    let newStrangeness;
+
+    if (direction === 'keep') {
+      newStrangeness = currentValue;
+    } else {
+      newStrangeness = adjustStrangeness(currentValue, direction);
+      if (newStrangeness === null) { const err = new Error('Cannot adjust strangeness further'); err.type = 'validation'; throw err; }
+    }
 
     const updateTx = db.transaction(() => {
-      db.prepare('UPDATE user_vocab SET custom_strangeness = ?, last_reviewed_at = ?, source_type = ? WHERE word_id = ?')
-        .run(newStrangeness, now, 'manual', req.params.word_id);
-      db.prepare('INSERT INTO modification_log (log_id, word_id, action_type, old_strangeness, new_strangeness, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(logId, req.params.word_id, 'manual_adjust', record.custom_strangeness, newStrangeness, now);
+      if (record) {
+        db.prepare('UPDATE user_vocab SET custom_strangeness = ?, last_reviewed_at = ?, source_type = ?, confirmed = 1 WHERE word_id = ?')
+          .run(newStrangeness, now, 'manual', req.params.word_id);
+        db.prepare('INSERT INTO modification_log (log_id, word_id, action_type, old_strangeness, new_strangeness, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(logId, req.params.word_id, 'manual_adjust', record.custom_strangeness, newStrangeness, now);
+      } else {
+        db.prepare('INSERT INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at, confirmed) VALUES (?, ?, ?, 0, ?, ?, 1)')
+          .run(req.params.word_id, newStrangeness, 'manual', now, now);
+        db.prepare('INSERT INTO modification_log (log_id, word_id, action_type, old_strangeness, new_strangeness, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(logId, req.params.word_id, 'manual_adjust', null, newStrangeness, now);
+      }
     });
     updateTx();
 
     const updated = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(req.params.word_id);
-    res.json({ success: true, data: { word: updated, oldStrangeness: record.custom_strangeness, newStrangeness }, error: null });
+    res.json({ success: true, data: { word: updated, oldStrangeness: record?.custom_strangeness ?? null, newStrangeness }, error: null });
   } catch (e) {
     next(e);
   }
@@ -227,7 +248,7 @@ router.post('/custom', (req, res, next) => {
     const oovDefault = parseInt(db.prepare("SELECT value FROM config WHERE key = 'oov_default_strangeness'").get()?.value || '9', 10);
     const now = new Date().toISOString();
 
-    db.prepare('INSERT OR REPLACE INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at, user_definition, user_pos, is_custom_word) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 1)')
+    db.prepare('INSERT OR REPLACE INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at, user_definition, user_pos, is_custom_word, confirmed) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 1, 0)')
       .run(word_id, oovDefault, 'manual', now, now, translation, pos);
 
     const record = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(word_id);
@@ -280,12 +301,12 @@ router.put('/:word_id/set-strangeness', (req, res, next) => {
 
     if (record) {
       const oldVal = record.custom_strangeness;
-      db.prepare('UPDATE user_vocab SET custom_strangeness = ?, last_reviewed_at = ?, source_type = ? WHERE word_id = ?')
+      db.prepare('UPDATE user_vocab SET custom_strangeness = ?, last_reviewed_at = ?, source_type = ?, confirmed = 1 WHERE word_id = ?')
         .run(target, now, 'manual', req.params.word_id);
       db.prepare('INSERT INTO modification_log (log_id, word_id, action_type, old_strangeness, new_strangeness, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
         .run(logId, req.params.word_id, 'direct_set', oldVal, target, now);
     } else {
-      db.prepare('INSERT INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at) VALUES (?, ?, ?, 0, ?, ?)')
+      db.prepare('INSERT INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at, confirmed) VALUES (?, ?, ?, 0, ?, ?, 1)')
         .run(req.params.word_id, target, 'manual', now, now);
       db.prepare('INSERT INTO modification_log (log_id, word_id, action_type, old_strangeness, new_strangeness, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
         .run(logId, req.params.word_id, 'direct_set', null, target, now);
