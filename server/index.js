@@ -29,6 +29,7 @@ app.use('/api/tags', require('./routes/tags'));
 app.use('/api/dictionary', require('./routes/dictionary'));
 app.use('/api/export', require('./routes/export'));
 app.use('/api/level-test', require('./routes/levelTest'));
+app.use('/api', require('./routes/annotations'));
 
 // Serve client build in production
 const clientDist = path.join(__dirname, '..', 'client', 'dist');

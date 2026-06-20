@@ -259,7 +259,7 @@ function findLemma(word) {
  * Add a new word to the dictionary.
  * Returns the created entry.
  */
-function addWordToDict({ lemma, pos = null, translation = null, standard_level = 5 }) {
+function addWordToDict({ lemma, pos = null, translation = null, definition_en = null, standard_level = 5 }) {
   const db = getUserDbWithAttach();
   const id = lemma.toLowerCase();
 
@@ -269,8 +269,8 @@ function addWordToDict({ lemma, pos = null, translation = null, standard_level =
   }
 
   db.prepare(
-    'INSERT INTO dict.dictionary (word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, lemma, pos, translation, null, null, 0, standard_level, '[]', '[]');
+    'INSERT INTO dict.dictionary (word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, lemma, pos, translation, definition_en, null, null, 0, standard_level, '[]', '[]');
 
   return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
 }
@@ -308,7 +308,7 @@ async function fetchFromFreeDictionary(word) {
     }
     
     // Extract meanings - prefer common POS like conjunction, preposition, adverb
-    let pos = null, translation = null;
+    let pos = null, definition_en = null;
     const commonPos = ['conjunction', 'preposition', 'adverb', 'pronoun', 'verb', 'noun', 'adjective'];
     
     if (entry.meanings && entry.meanings.length > 0) {
@@ -325,22 +325,22 @@ async function fetchFromFreeDictionary(word) {
       pos = selectedMeaning.partOfSpeech;
       
       if (selectedMeaning.definitions && selectedMeaning.definitions.length > 0) {
-        translation = selectedMeaning.definitions[0].definition;
+        definition_en = selectedMeaning.definitions[0].definition;
       }
       
       // If there are multiple meanings, combine them
       if (entry.meanings.length > 1) {
-        const otherTranslations = [];
+        const otherDefs = [];
         for (const meaning of entry.meanings) {
           if (meaning !== selectedMeaning && meaning.definitions && meaning.definitions.length > 0) {
             const def = meaning.definitions[0].definition;
-            if (def && !translation.includes(def)) {
-              otherTranslations.push(`${meaning.partOfSpeech}: ${def}`);
+            if (def && !definition_en.includes(def)) {
+              otherDefs.push(`${meaning.partOfSpeech}: ${def}`);
             }
           }
         }
-        if (otherTranslations.length > 0) {
-          translation += '; ' + otherTranslations.join('; ');
+        if (otherDefs.length > 0) {
+          definition_en += '; ' + otherDefs.join('; ');
         }
       }
     }
@@ -365,7 +365,7 @@ async function fetchFromFreeDictionary(word) {
       phonetic_us: phonetic_us || null,
       phonetic_uk: phonetic_uk || null,
       pos: pos || null,
-      translation: translation || null,
+      definition_en: definition_en || null,
       example_sentences: example_sentences.length > 0 ? example_sentences : null,
     };
   } catch (e) {

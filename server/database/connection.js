@@ -22,6 +22,7 @@ function initDictionaryDb() {
         lemma TEXT NOT NULL,
         pos TEXT,
         translation TEXT,
+        definition_en TEXT,
         phonetic_us TEXT,
         phonetic_uk TEXT,
         static_frequency INTEGER,

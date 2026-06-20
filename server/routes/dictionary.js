@@ -13,6 +13,7 @@ const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const { getUserDbWithAttach } = require('../database/connection');
 const { findLemma, addWordToDict, fetchFromFreeDictionary, lookupInDict, getLemmaMap, ruleBasedStrip } = require('../services/lemmatizer');
+const { invalidateCaches } = require('../services/textParser');
 
 /**
  * Clean inflected word to get a cleaner form for API lookup.
@@ -204,8 +205,8 @@ router.post('/auto-add', async (req, res, next) => {
       if (apiWordEntry) {
         // API word exists in local dict - update with fresh API data and return
         db.prepare(
-          'UPDATE dict.dictionary SET translation = COALESCE(?, translation), pos = COALESCE(?, pos), phonetic_us = COALESCE(?, phonetic_us), phonetic_uk = COALESCE(?, phonetic_uk), example_sentences = COALESCE(?, example_sentences) WHERE word_id = ?'
-        ).run(apiData.translation, apiData.pos, apiData.phonetic_us, apiData.phonetic_uk, apiData.example_sentences ? JSON.stringify(apiData.example_sentences) : null, apiWordEntry.word_id);
+          'UPDATE dict.dictionary SET translation = COALESCE(?, translation), definition_en = COALESCE(?, definition_en), pos = COALESCE(?, pos), phonetic_us = COALESCE(?, phonetic_us), phonetic_uk = COALESCE(?, phonetic_uk), example_sentences = COALESCE(?, example_sentences) WHERE word_id = ?'
+        ).run(apiData.translation, apiData.definition_en, apiData.pos, apiData.phonetic_us, apiData.phonetic_uk, apiData.example_sentences ? JSON.stringify(apiData.example_sentences) : null, apiWordEntry.word_id);
 
         return res.json({
           success: true,
@@ -216,6 +217,7 @@ router.post('/auto-add', async (req, res, next) => {
             method: 'api_matched',
             already_existed: true,
             translation: apiData.translation || apiWordEntry.translation,
+            definition_en: apiData.definition_en || apiWordEntry.definition_en,
             phonetic: apiData.phonetic || apiWordEntry.phonetic_us || apiWordEntry.phonetic_uk,
             phonetic_us: apiData.phonetic_us || apiWordEntry.phonetic_us,
             phonetic_uk: apiData.phonetic_uk || apiWordEntry.phonetic_uk,
@@ -231,9 +233,11 @@ router.post('/auto-add', async (req, res, next) => {
         lemma: apiData.word,
         pos: apiData.pos || null,
         translation: apiData.translation || null,
+        definition_en: apiData.definition_en || null,
         standard_level: estimateStandardLevel(apiData.word),
       };
       const newEntry = addWordToDict(entryData);
+      invalidateCaches();
 
       // Update with phonetic info if available
       if (apiData.phonetic_us || apiData.phonetic_uk || apiData.example_sentences) {
@@ -261,6 +265,7 @@ router.post('/auto-add', async (req, res, next) => {
           already_existed: false,
           auto_filled: true,
           translation: apiData.translation,
+          definition_en: apiData.definition_en,
           phonetic: apiData.phonetic,
           phonetic_us: apiData.phonetic_us,
           phonetic_uk: apiData.phonetic_uk,
@@ -337,6 +342,7 @@ router.post('/auto-add', async (req, res, next) => {
       standard_level: estimateStandardLevel(bestLemma),
     };
     const entry = addWordToDict(entryData);
+    invalidateCaches();
 
     res.json({
       success: true,
@@ -366,7 +372,7 @@ router.get('/search', (req, res, next) => {
     const { q = '', page = 1, limit = 30, level } = req.query;
     const db = getUserDbWithAttach();
 
-    let sql = 'SELECT word_id, lemma, pos, translation, standard_level FROM dict.dictionary WHERE 1=1';
+    let sql = 'SELECT word_id, lemma, pos, translation, definition_en, standard_level FROM dict.dictionary WHERE 1=1';
     let countSql = 'SELECT COUNT(*) as cnt FROM dict.dictionary WHERE 1=1';
     const params = [];
 
@@ -391,6 +397,21 @@ router.get('/search', (req, res, next) => {
     const rows = db.prepare(sql).all(...params);
 
     res.json({ success: true, data: { items: rows, total, page: parseInt(page, 10), limit: parseInt(limit, 10) }, error: null });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// GET /api/dictionary/youdao?word=xxx - 从有道获取中文释义
+router.get('/youdao', async (req, res, next) => {
+  try {
+    const { word } = req.query;
+    if (!word) {
+      const err = new Error('word is required'); err.type = 'validation'; throw err;
+    }
+    const { fetchFromYoudao } = require('../services/youdao');
+    const result = await fetchFromYoudao(word);
+    res.json({ success: true, data: result, error: null });
   } catch (e) {
     next(e);
   }
@@ -453,6 +474,7 @@ router.post('/', (req, res, next) => {
       .run(id, lemma, pos || null, translation || null, phonetic_us || null, phonetic_uk || null, static_frequency || 0, standard_level, collocationsStr, exampleSentencesStr);
 
     const row = db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
+    invalidateCaches();
     res.json({ success: true, data: row, error: null });
   } catch (e) {
     next(e);
@@ -480,6 +502,7 @@ router.put('/:word_id', (req, res, next) => {
       .run(lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocationsStr, exampleSentencesStr, req.params.word_id);
 
     const row = db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(req.params.word_id);
+    invalidateCaches();
     res.json({ success: true, data: row, error: null });
   } catch (e) {
     next(e);
@@ -494,6 +517,7 @@ router.delete('/:word_id', (req, res, next) => {
     if (!existing) { const err = new Error('Word not found in dictionary'); err.type = 'not_found'; throw err; }
 
     db.prepare('DELETE FROM dict.dictionary WHERE word_id = ?').run(req.params.word_id);
+    invalidateCaches();
     res.json({ success: true, data: { deleted: true }, error: null });
   } catch (e) {
     next(e);

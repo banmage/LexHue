@@ -65,10 +65,22 @@ node index.js &
 SERVER_PID=$!
 cd ..
 
-# Start client
+# Start client in background
 cd client
 npm run dev &
 CLIENT_PID=$!
+cd ..
+
+# Graceful shutdown on Ctrl+C
+cleanup() {
+  echo ""
+  echo "Shutting down WordMaster..."
+  kill $SERVER_PID $CLIENT_PID 2>/dev/null
+  wait $SERVER_PID $CLIENT_PID 2>/dev/null
+  echo "Stopped."
+  exit 0
+}
+trap cleanup INT TERM
 
 # Wait for both processes
 wait $SERVER_PID $CLIENT_PID

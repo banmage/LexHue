@@ -201,11 +201,6 @@ function importJson(importData) {
     // A full implementation would scan all article content
 
     // Recalculate article_tags.article_count
-    const tagCounts = db.prepare(
-      'SELECT json_each.value as tag_path, COUNT(*) as cnt FROM articles, json_each(articles.tags) GROUP BY tag_each.value'
-    ).all().catch(() => []);
-
-    // If tags are stored as JSON arrays, recalculate
     try {
       const articlesWithTags = db.prepare("SELECT article_id, tags FROM articles WHERE tags IS NOT NULL AND tags != '[]'").all();
       const countMap = {};

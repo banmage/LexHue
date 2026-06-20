@@ -8,38 +8,73 @@ const { getUserDbWithAttach } = require('../database/connection');
 // Word tokenization regex: matches words with hyphens and apostrophes
 const WORD_REGEX = /\b[a-zA-Z]+(?:[-'][a-zA-Z]+)*\b/g;
 
+// In-memory caches with TTL
+const CACHE_TTL = 60 * 1000; // 1 minute
+let _abbreviationsCache = null;
+let _abbreviationsCacheTime = 0;
+let _lemmaMapCache = null;
+let _lemmaMapCacheTime = 0;
+let _phrasesCache = null;
+let _phrasesCacheTime = 0;
+
+function isCacheExpired(cacheTime) {
+  return Date.now() - cacheTime > CACHE_TTL;
+}
+
 /**
- * Load abbreviations from dictionary.db into a Map
+ * Invalidate all caches (call after dictionary data changes)
+ */
+function invalidateCaches() {
+  _abbreviationsCache = null;
+  _lemmaMapCache = null;
+  _phrasesCache = null;
+}
+
+/**
+ * Load abbreviations from dictionary.db into a Map (cached)
  */
 function loadAbbreviations() {
+  if (_abbreviationsCache && !isCacheExpired(_abbreviationsCacheTime)) {
+    return _abbreviationsCache;
+  }
   const db = getUserDbWithAttach();
   const rows = db.prepare('SELECT abbr, full_form FROM dict.common_abbreviations').all();
   const map = new Map();
   for (const row of rows) {
     map.set(row.abbr.toLowerCase(), row.full_form);
   }
+  _abbreviationsCache = map;
+  _abbreviationsCacheTime = Date.now();
   return map;
 }
 
 /**
- * Load lemma mappings from dictionary.db into a Map
+ * Load lemma mappings from dictionary.db into a Map (cached)
  */
 function loadLemmaMap() {
+  if (_lemmaMapCache && !isCacheExpired(_lemmaMapCacheTime)) {
+    return _lemmaMapCache;
+  }
   const db = getUserDbWithAttach();
   const rows = db.prepare('SELECT inflected_form, lemma FROM dict.lemma_map').all();
   const map = new Map();
   for (const row of rows) {
     map.set(row.inflected_form.toLowerCase(), row.lemma);
   }
+  _lemmaMapCache = map;
+  _lemmaMapCacheTime = Date.now();
   return map;
 }
 
 /**
- * Load all phrases from dictionary.db
+ * Load all phrases from dictionary.db (cached)
  * Returns { contiguous: [{phrase_id, phrase_text, members, standard_level}],
  *           separable: [{phrase_id, phrase_text, members, max_distance, standard_level, verb}] }
  */
 function loadPhrases() {
+  if (_phrasesCache && !isCacheExpired(_phrasesCacheTime)) {
+    return _phrasesCache;
+  }
   const db = getUserDbWithAttach();
   const rows = db.prepare('SELECT phrase_id, phrase_text, separable, max_distance, members, standard_level FROM phrases').all();
 
@@ -68,7 +103,9 @@ function loadPhrases() {
     }
   }
 
-  return { contiguous, separable };
+  _phrasesCache = { contiguous, separable };
+  _phrasesCacheTime = Date.now();
+  return _phrasesCache;
 }
 
 /**
@@ -442,4 +479,5 @@ module.exports = {
   loadAbbreviations,
   loadLemmaMap,
   loadPhrases,
+  invalidateCaches,
 };

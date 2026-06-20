@@ -35,7 +35,8 @@ export default function Reading() {
   const loadConfirmedWords = useCallback(async () => {
     try {
       const data = await api.get('/vocab?page=1&limit=10000');
-      const vocabList = data?.data || data || [];
+      const result = data?.data || data || {};
+      const vocabList = Array.isArray(result.items) ? result.items : (Array.isArray(result) ? result : []);
       // 只有 confirmed = 1 的词才显示为前景色
       const confirmedIds = new Set(vocabList.filter(v => v.confirmed === 1 || v.confirmed === true).map(v => v.word_id));
       setConfirmedWordIds(confirmedIds);
@@ -113,23 +114,33 @@ export default function Reading() {
     }
 
     // 计算选区在文章中的字符偏移
-    // 方法：用 Range 创建标记，然后计算位置
+    // 方法：遍历所有文本节点，累加偏移量
     let startChar = 0;
     let endChar = 0;
+    let foundStart = false;
 
-    // 遍历所有文本节点，累加偏移
     const walker = document.createTreeWalker(articleEl, NodeFilter.SHOW_TEXT);
     let node;
     while ((node = walker.nextNode())) {
-      if (node === range.startContainer) {
-        startChar += range.startOffset;
-      }
-      if (node === range.endContainer) {
-        endChar = startChar + range.endOffset - range.startOffset;
-        break;
-      }
-      if (!startChar && node !== range.startContainer) {
-        // 还没找到 startContainer，继续累加
+      if (!foundStart) {
+        if (node === range.startContainer) {
+          startChar += range.startOffset;
+          foundStart = true;
+          // 如果 start 和 end 在同一个节点
+          if (node === range.endContainer) {
+            endChar = startChar + (range.endOffset - range.startOffset);
+            break;
+          }
+        } else {
+          startChar += node.textContent.length;
+        }
+      } else {
+        if (node === range.endContainer) {
+          endChar = startChar + range.endOffset;
+          break;
+        } else {
+          startChar += node.textContent.length;
+        }
       }
     }
 

@@ -19,7 +19,7 @@ const { adjustStrangeness } = require('../services/strangeness');
 // POST /api/articles - Import article
 router.post('/', (req, res, next) => {
   try {
-    const { title, content } = req.body;
+    const { title, content, tags } = req.body;
     if (!title || !content) {
       const err = new Error('title and content are required');
       err.type = 'validation';
@@ -37,9 +37,33 @@ router.post('/', (req, res, next) => {
     const wordTokens = tokens.filter(t => t.is_word && t.strangeness >= 5);
     const newWordCount = new Set(wordTokens.map(t => t.word_id || t.lemma)).size;
 
+    // Handle tags
+    let tagsStr = null;
+    if (tags) {
+      if (Array.isArray(tags)) {
+        tagsStr = JSON.stringify(tags);
+      } else if (typeof tags === 'string') {
+        tagsStr = JSON.stringify(tags.split(',').map(t => t.trim()).filter(Boolean));
+      }
+    }
+
     db.prepare(
-      'INSERT INTO articles (article_id, title, content, new_word_count, first_study_time, last_study_time) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(articleId, title, content, newWordCount, now, now);
+      'INSERT INTO articles (article_id, title, content, tags, new_word_count, first_study_time, last_study_time) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(articleId, title, content, tagsStr, newWordCount, now, now);
+
+    // Update tag counts for new tags
+    if (tagsStr) {
+      try {
+        const tagList = JSON.parse(tagsStr);
+        if (Array.isArray(tagList)) {
+          for (const tag of tagList) {
+            const tagId = uuidv4();
+            db.prepare('INSERT OR IGNORE INTO article_tags (tag_id, tag_path, article_count) VALUES (?, ?, 0)').run(tagId, tag);
+            db.prepare('UPDATE article_tags SET article_count = article_count + 1 WHERE tag_path = ?').run(tag);
+          }
+        }
+      } catch (e) { /* skip tag count errors */ }
+    }
 
     res.json({
       success: true,
@@ -272,9 +296,9 @@ router.post('/:id/batch-review', (req, res, next) => {
       throw err;
     }
 
-    // Parse article to get word tokens
+    // Parse article to get word tokens — include both manual and system-calculated strangeness
     const tokens = parseWithStrangeness(article.content);
-    const wordTokens = tokens.filter(t => t.is_word && t.strangeness == target_strangeness && t.strangeness_source === 'manual');
+    const wordTokens = tokens.filter(t => t.is_word && t.strangeness == target_strangeness);
 
     const uniqueWordIds = [...new Set(wordTokens.map(t => t.word_id).filter(Boolean))];
 

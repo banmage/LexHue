@@ -199,6 +199,9 @@ function cleanupSessions() {
   }
 }
 
+// Auto-cleanup every 10 minutes
+setInterval(cleanupSessions, 10 * 60 * 1000);
+
 module.exports = {
   startTest,
   submitFeedback,

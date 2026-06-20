@@ -340,5 +340,9 @@
   {"inflected_form":"so-called","lemma":"so-called"},
   {"inflected_form":"up-to-date","lemma":"up-to-date"},
   {"inflected_form":"children","lemma":"child"},
-  {"inflected_form":"childs","lemma":"child"}
+  {"inflected_form":"childs","lemma":"child"},
+  {"inflected_form":"woke","lemma":"wake"},
+  {"inflected_form":"woken","lemma":"wake"},
+  {"inflected_form":"wakes","lemma":"wake"},
+  {"inflected_form":"waking","lemma":"wake"}
 ]

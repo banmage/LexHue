@@ -18,6 +18,7 @@ const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const { getUserDbWithAttach } = require('../database/connection');
 const { adjustStrangeness } = require('../services/strangeness');
+const { invalidateCaches } = require('../services/textParser');
 
 // GET /api/vocab - List user vocab
 router.get('/', (req, res, next) => {
@@ -43,7 +44,18 @@ router.get('/', (req, res, next) => {
     sql += ` LIMIT ${parseInt(limit, 10)} OFFSET ${offset}`;
 
     const rows = db.prepare(sql).all(...params);
-    res.json({ success: true, data: rows, error: null });
+
+    // Count total with same filters
+    let countSql = 'SELECT COUNT(*) as cnt FROM user_vocab WHERE 1=1';
+    const countParams = [];
+    if (min_difficulty) { countSql += ' AND custom_strangeness >= ?'; countParams.push(parseInt(min_difficulty, 10)); }
+    if (max_difficulty) { countSql += ' AND custom_strangeness <= ?'; countParams.push(parseInt(max_difficulty, 10)); }
+    if (min_first_learned) { countSql += ' AND first_learned_at >= ?'; countParams.push(min_first_learned); }
+    if (last_reviewed_before) { countSql += ' AND last_reviewed_at <= ?'; countParams.push(last_reviewed_before); }
+    const totalRow = db.prepare(countSql).get(...countParams);
+    const total = totalRow ? totalRow.cnt : 0;
+
+    res.json({ success: true, data: { items: rows, total, page: parseInt(page, 10), limit: parseInt(limit, 10) }, error: null });
   } catch (e) {
     next(e);
   }
@@ -241,17 +253,63 @@ router.post('/batch-delete', (req, res, next) => {
 // POST /api/vocab/custom - Add custom OOV word
 router.post('/custom', (req, res, next) => {
   try {
-    const { word_id, translation, pos } = req.body;
+    const { word_id, translation, definition_en, phonetic, pos } = req.body;
     if (!word_id) { const err = new Error('word_id is required'); err.type = 'validation'; throw err; }
 
     const db = getUserDbWithAttach();
     const oovDefault = parseInt(db.prepare("SELECT value FROM config WHERE key = 'oov_default_strangeness'").get()?.value || '9', 10);
     const now = new Date().toISOString();
 
-    db.prepare('INSERT OR REPLACE INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at, user_definition, user_pos, is_custom_word, confirmed) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 1, 0)')
-      .run(word_id, oovDefault, 'manual', now, now, translation, pos);
+    // 估算难度等级
+    const estimateLevel = (word) => {
+      const wl = word.toLowerCase();
+      if (wl.length <= 3) return 2;
+      if (wl.length <= 4) return 3;
+      const hi = ['tion','sion','ment','ness','ity','ance','ence','ous','ive','ize','ise','ify','able','ible','al','ial','ical','phy','ogy','ics','ism','ist','dom','ship','hood'];
+      for (const s of hi) { if (wl.endsWith(s) && wl.length > s.length + 2) return 6; }
+      const mid = ['ful','less','like','wise','ward','wards','ways','ock','ly','en'];
+      for (const s of mid) { if (wl.endsWith(s) && wl.length > s.length + 2) return 5; }
+      if (wl.length >= 10) return 7;
+      if (wl.length >= 8) return 6;
+      return 5;
+    };
 
-    const record = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(word_id);
+    // 1. 确保词典中有该词条（如果不存在则创建）
+    const existing = db.prepare('SELECT word_id FROM dict.dictionary WHERE word_id = ?').get(word_id.toLowerCase());
+    if (!existing) {
+      const { addWordToDict } = require('../services/lemmatizer');
+      addWordToDict({
+        lemma: word_id.toLowerCase(),
+        pos: pos || null,
+        translation: translation || null,
+        definition_en: definition_en || null,
+        standard_level: estimateLevel(word_id),
+      });
+      // 更新音标
+      if (phonetic) {
+        db.prepare('UPDATE dict.dictionary SET phonetic_us = ? WHERE word_id = ?').run(phonetic, word_id.toLowerCase());
+      }
+      invalidateCaches();
+    } else {
+      // 词条已存在，更新释义信息
+      const updates = [];
+      const params = [];
+      if (translation) { updates.push('translation = ?'); params.push(translation); }
+      if (definition_en) { updates.push('definition_en = ?'); params.push(definition_en); }
+      if (phonetic) { updates.push('phonetic_us = ?'); params.push(phonetic); }
+      if (pos) { updates.push('pos = ?'); params.push(pos); }
+      if (updates.length > 0) {
+        params.push(word_id.toLowerCase());
+        db.prepare(`UPDATE dict.dictionary SET ${updates.join(', ')} WHERE word_id = ?`).run(...params);
+        invalidateCaches();
+      }
+    }
+
+    // 2. 添加到 user_vocab
+    db.prepare('INSERT OR REPLACE INTO user_vocab (word_id, custom_strangeness, source_type, user_doc_frequency, first_learned_at, last_reviewed_at, user_definition, user_pos, is_custom_word, confirmed) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 1, 0)')
+      .run(word_id.toLowerCase(), oovDefault, 'manual', now, now, translation, pos);
+
+    const record = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(word_id.toLowerCase());
     res.json({ success: true, data: record, error: null });
   } catch (e) {
     next(e);

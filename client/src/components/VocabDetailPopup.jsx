@@ -96,6 +96,7 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
       await api.post('/vocab/custom', {
         word_id: token.text,
         translation: oovForm.translation,
+        definition_en: oovForm.definition_en || undefined,
         phonetic: oovForm.phonetic,
         pos: oovForm.pos,
       });
@@ -109,28 +110,32 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
     }
   };
 
-  // 从Free Dictionary API自动填充
+  // 从 Free Dictionary API 获取英文释义和音标
+  // 从有道获取中文释义
   const handleAutoFill = async () => {
     setLoading(true);
     setError(null);
+    setAutoFilled(false);
     try {
-      const result = await api.post('/dictionary/auto-add', {
-        word: token.text,
-        auto_fill: true,
+      // 并行请求两个 API
+      const [enResult, zhResult] = await Promise.all([
+        api.post('/dictionary/auto-add', { word: token.text, auto_fill: true }),
+        api.get(`/dictionary/youdao?word=${encodeURIComponent(token.text)}`),
+      ]);
+
+      const enData = enResult?.data || {};
+      const zhData = zhResult?.data || {};
+
+      // 合并结果：中文释义来自有道，英文释义+音标来自 Free Dictionary
+      setOovForm({
+        translation: zhData.translation || '',
+        definition_en: (enData.definition_en || enData.translation || '').substring(0, 300),
+        phonetic: zhData.phonetic_us || zhData.phonetic_uk || enData.phonetic || '',
+        pos: enData.pos || '',
       });
-      if (result?.success && result?.data) {
-        const data = result.data;
-        setOovForm({
-          translation: data.translation || '',
-          phonetic: data.phonetic || '',
-          pos: data.pos || '',
-        });
-        setAutoFilled(true);
-      } else {
-        setError('词典API中没有找到该词的释义，请手动输入');
-      }
+      setAutoFilled(true);
     } catch (err) {
-      setError('自动填充失败，请手动输入');
+      setError('自动填充失败，请手动输入或检查网络连接');
     } finally {
       setLoading(false);
     }
@@ -235,56 +240,82 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                         获取中...
                       </>
                     ) : (
-                      <>{autoFilled ? '🔄 重新填写' : '🔮 自动从词典API填充'}</>
+                      <>{autoFilled ? '🔄 重新获取' : '🔮 自动从词典获取并填充'}</>
                     )}
                   </button>
-                  <div className="text-center text-xs text-gray-500 dark:text-gray-400">或手动输入以下信息</div>
+
+                  {autoFilled && oovForm.definition_en && (
+                    <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 text-sm">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-blue-600 dark:text-blue-400 font-medium">英文释义</span>
+                        {oovForm.phonetic && (
+                          <span className="text-xs text-gray-500 dark:text-gray-400">{oovForm.phonetic}</span>
+                        )}
+                      </div>
+                      <p className="text-gray-700 dark:text-gray-300 text-xs leading-relaxed">{oovForm.definition_en}</p>
+                    </div>
+                  )}
+
+                  <div className="text-center text-xs text-gray-500 dark:text-gray-400">确认或修改以下信息后点击添加</div>
+
                   <div>
                     <label className="text-sm text-gray-500 dark:text-gray-400">中文释义 *</label>
                     <input
                       type="text"
                       value={oovForm.translation}
                       onChange={(e) => setOovForm({ ...oovForm, translation: e.target.value })}
-                      placeholder="输入中文释义"
+                      placeholder="输入中文释义（自动从有道获取）"
                       className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
                   </div>
                   <div>
-                    <label className="text-sm text-gray-500 dark:text-gray-400">音标（可选）</label>
-                    <input
-                      type="text"
-                      value={oovForm.phonetic}
-                      onChange={(e) => setOovForm({ ...oovForm, phonetic: e.target.value })}
-                      placeholder="如: /test/"
-                      className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    <label className="text-sm text-gray-500 dark:text-gray-400">英文释义（可选）</label>
+                    <textarea
+                      value={oovForm.definition_en || ''}
+                      onChange={(e) => setOovForm({ ...oovForm, definition_en: e.target.value })}
+                      placeholder="英文释义（自动从词典API获取）"
+                      rows={2}
+                      className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                     />
                   </div>
-                  <div>
-                    <label className="text-sm text-gray-500 dark:text-gray-400">词性（可选）</label>
-                    <select
-                      value={oovForm.pos}
-                      onChange={(e) => setOovForm({ ...oovForm, pos: e.target.value })}
-                      className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    >
-                      <option value="">选择词性</option>
-                      <option value="n.">名词 (n.)</option>
-                      <option value="v.">动词 (v.)</option>
-                      <option value="adj.">形容词 (adj.)</option>
-                      <option value="adv.">副词 (adv.)</option>
-                      <option value="prep.">介词 (prep.)</option>
-                      <option value="conj.">连词 (conj.)</option>
-                      <option value="pron.">代词 (pron.)</option>
-                      <option value="num.">数词 (num.)</option>
-                      <option value="det.">限定词 (det.)</option>
-                      <option value="phr.">短语 (phr.)</option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-sm text-gray-500 dark:text-gray-400">音标（可选）</label>
+                      <input
+                        type="text"
+                        value={oovForm.phonetic}
+                        onChange={(e) => setOovForm({ ...oovForm, phonetic: e.target.value })}
+                        placeholder="如: /weɪk/"
+                        className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-sm text-gray-500 dark:text-gray-400">词性（可选）</label>
+                      <select
+                        value={oovForm.pos}
+                        onChange={(e) => setOovForm({ ...oovForm, pos: e.target.value })}
+                        className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      >
+                        <option value="">选择词性</option>
+                        <option value="n.">名词 (n.)</option>
+                        <option value="v.">动词 (v.)</option>
+                        <option value="adj.">形容词 (adj.)</option>
+                        <option value="adv.">副词 (adv.)</option>
+                        <option value="prep.">介词 (prep.)</option>
+                        <option value="conj.">连词 (conj.)</option>
+                        <option value="pron.">代词 (pron.)</option>
+                        <option value="num.">数词 (num.)</option>
+                        <option value="det.">限定词 (det.)</option>
+                        <option value="phr.">短语 (phr.)</option>
+                      </select>
+                    </div>
                   </div>
                   <button
                     onClick={handleAddToDictionary}
                     disabled={!oovForm.translation.trim() || saving}
                     className="w-full px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
-                    {saving ? '保存中...' : '添加到词典'}
+                    {saving ? '保存中...' : '✓ 添加到词典'}
                   </button>
                 </div>
               </div>

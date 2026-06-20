@@ -15,6 +15,31 @@ const MIGRATIONS = [
         db.prepare("INSERT INTO config (key, value) VALUES ('schema_version', '1')").run();
       }
     }
+  },
+  {
+    version: 2,
+    description: 'Add definition_en column to dictionary table',
+    up: (db) => {
+      try {
+        // 先 attach dictionary db
+        const config = require('../config');
+        try {
+          db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`);
+        } catch (e) { /* already attached */ }
+
+        const cols = db.prepare("PRAGMA dict.table_info(dictionary)").all();
+        const hasDefEn = cols.some(c => c.name === 'definition_en');
+        if (!hasDefEn) {
+          db.exec("ALTER TABLE dict.dictionary ADD COLUMN definition_en TEXT");
+          console.log('[MIGRATE] Added definition_en column to dictionary');
+        } else {
+          console.log('[MIGRATE] definition_en column already exists, skipping');
+        }
+      } catch (e) {
+        // 如果 dictionary.db 不存在或表不存在，跳过（会在 initDictionaryDb 中创建）
+        console.log('[MIGRATE] Skipping v2 migration:', e.message);
+      }
+    }
   }
 ];
 

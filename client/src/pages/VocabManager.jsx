@@ -29,8 +29,9 @@ export default function VocabManager() {
         url += `&search=${encodeURIComponent(search)}`;
       }
       const data = await api.get(url);
-      const result = data?.data || data || [];
-      setVocab(Array.isArray(result) ? result : []);
+      const result = data?.data || data || { items: [], total: 0 };
+      setVocab(Array.isArray(result.items) ? result.items : (Array.isArray(result) ? result : []));
+      setTotal(result.total || 0);
     } catch (e) {
       console.error('Failed to load vocab:', e);
     } finally {
@@ -81,7 +82,7 @@ export default function VocabManager() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">词汇管理</h1>
-        <span className="text-sm text-gray-500 dark:text-gray-400">共 {vocab.length} 条</span>
+        <span className="text-sm text-gray-500 dark:text-gray-400">共 {total} 条</span>
       </div>
 
       {/* Filters */}
@@ -187,7 +188,7 @@ export default function VocabManager() {
       )}
 
       {/* Pagination */}
-      {totalPages > 1 && (
+      {total > limit && (
         <div className="flex items-center justify-center gap-2">
           <button
             onClick={() => setPage(Math.max(1, page - 1))}
@@ -197,10 +198,10 @@ export default function VocabManager() {
             上一页
           </button>
           <span className="text-sm text-gray-500 dark:text-gray-400">
-            第 {page} 页
+            第 {page} / {totalPages} 页
           </span>
           <button
-            onClick={() => setPage(page + 1)}
+            onClick={() => setPage(Math.min(totalPages, page + 1))}
             disabled={page >= totalPages}
             className="px-3 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded-lg disabled:opacity-50 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
