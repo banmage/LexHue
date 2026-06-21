@@ -115,7 +115,7 @@ function loadPhrases() {
 function lookupWord(lemma) {
   const db = getUserDbWithAttach();
   return db.prepare(
-    'SELECT word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
+    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
   ).get(lemma) || null;
 }
 
@@ -301,16 +301,23 @@ function disambiguateSenses(tokens) {
     const token = wordTokens[i];
     if (!token.senses || token.senses.length <= 1) continue;
 
-    const bestSense = getBestSense(token, tokens, tokens.indexOf(token));
+    // Convert senses to format expected by senseDisambiguation
+    // Our format: { pos, translation, definition_en, frequency, inflections }
+    // Expected: { pos, definitions: [{ definition, example }] }
+    const adaptedSenses = token.senses.map(s => ({
+      pos: s.pos,
+      definitions: s.definition_en ? [{ definition: s.definition_en }] : [],
+      translation: s.translation,
+    }));
+
+    const adaptedToken = { ...token, senses: adaptedSenses };
+    const bestSense = getBestSense(adaptedToken, tokens, tokens.indexOf(token));
     if (bestSense) {
-      token.best_sense = bestSense;
-      // Also update the primary POS/display translation to match the best sense
+      // Map back to our format
+      const origSense = token.senses.find(s => s.definition_en === bestSense.definitions?.[0]?.definition);
+      token.best_sense = origSense || bestSense;
       if (bestSense.pos) token.pos = bestSense.pos;
-      if (bestSense.definitions && bestSense.definitions.length > 0 && bestSense.definitions[0].definition) {
-        token.primary_definition = bestSense.definitions[0].definition;
-      }
     }
-    // Store all senses ranked (for the popup to show alternatives)
     token.ranked_senses = token.senses;
   }
 

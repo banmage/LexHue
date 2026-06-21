@@ -172,13 +172,16 @@ router.post('/auto-add', async (req, res, next) => {
           word_id: entry.word_id,
           lemma: entry.lemma,
           standard_level: entry.standard_level,
+          coca_rank: entry.coca_rank || 0,
           method: conservativeResult.method,
           already_existed: true,
           translation: entry.translation,
+          definition_en: entry.definition_en,
           phonetic: entry.phonetic_us || entry.phonetic_uk,
           phonetic_us: entry.phonetic_us,
           phonetic_uk: entry.phonetic_uk,
           pos: entry.pos,
+          senses: entry.senses ? (typeof entry.senses === 'string' ? JSON.parse(entry.senses) : entry.senses) : null,
         },
         error: null,
       });
@@ -395,7 +398,7 @@ router.get('/search', (req, res, next) => {
     const { q = '', page = 1, limit = 30, level } = req.query;
     const db = getUserDbWithAttach();
 
-    let sql = 'SELECT word_id, lemma, pos, translation, definition_en, standard_level FROM dict.dictionary WHERE 1=1';
+    let sql = 'SELECT word_id, lemma, pos, translation, definition_en, standard_level, coca_rank FROM dict.dictionary WHERE 1=1';
     let countSql = 'SELECT COUNT(*) as cnt FROM dict.dictionary WHERE 1=1';
     const params = [];
 
@@ -413,7 +416,8 @@ router.get('/search', (req, res, next) => {
     const countRow = db.prepare(countSql).get(...params);
     const total = countRow ? countRow.cnt : 0;
 
-    sql += ' ORDER BY lemma COLLATE NOCASE';
+    // 排序：有 COCA rank 的优先，然后按 rank 升序（高频在前）
+    sql += ' ORDER BY CASE WHEN coca_rank > 0 THEN 0 ELSE 1 END, coca_rank ASC, lemma COLLATE NOCASE';
     const offset = (parseInt(page, 10) - 1) * parseInt(limit, 10);
     sql += ` LIMIT ${parseInt(limit, 10)} OFFSET ${offset}`;
 
@@ -445,10 +449,10 @@ router.get('/:word_id', (req, res, next) => {
   try {
     const db = getUserDbWithAttach();
 
-    let row = db.prepare('SELECT word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE word_id = ?').get(req.params.word_id);
+    let row = db.prepare('SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses, exchange, extra FROM dict.dictionary WHERE word_id = ?').get(req.params.word_id);
 
     if (!row) {
-      row = db.prepare('SELECT word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE').get(req.params.word_id);
+      row = db.prepare('SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses, exchange, extra FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE').get(req.params.word_id);
     }
 
     if (!row) {
@@ -458,12 +462,27 @@ router.get('/:word_id', (req, res, next) => {
     if (row.collocations) { try { row.collocations = JSON.parse(row.collocations); } catch (e) { /* keep raw */ } }
     if (row.example_sentences) { try { row.example_sentences = JSON.parse(row.example_sentences); } catch (e) { /* keep raw */ } }
     if (row.senses) { try { row.senses = JSON.parse(row.senses); } catch (e) { /* keep raw */ } }
+    if (row.extra) { try { row.extra = JSON.parse(row.extra); } catch (e) { /* keep raw */ } }
+
+    // Build primary_sense from first sense or main fields
+    if (row.senses && row.senses.length > 0) {
+      row.primary_sense = row.senses[0];
+    } else {
+      row.primary_sense = {
+        pos: row.pos,
+        translation: row.translation,
+        definition_en: row.definition_en,
+      };
+    }
 
     const userRecord = db.prepare('SELECT * FROM user_vocab WHERE word_id = ?').get(row.word_id);
     if (userRecord) {
       row.user_strangeness = userRecord.custom_strangeness;
       row.user_vocab = userRecord;
     }
+
+    // Add source info
+    row.source = row.coca_rank > 0 ? 'coca' : (row.bnc_rank > 0 ? 'bnc' : 'ecdict');
 
     res.json({ success: true, data: row, error: null });
   } catch (e) {
@@ -474,13 +493,13 @@ router.get('/:word_id', (req, res, next) => {
 // POST /api/dictionary - Add new entry
 router.post('/', (req, res, next) => {
   try {
-    const { word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses } = req.body;
+    const { word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses } = req.body;
 
     if (!lemma || standard_level === undefined) {
       const err = new Error('lemma and standard_level are required'); err.type = 'validation'; throw err;
     }
-    if (standard_level < 1 || standard_level > 10) {
-      const err = new Error('standard_level must be between 1 and 10'); err.type = 'validation'; throw err;
+    if (standard_level < 0 || standard_level > 9) {
+      const err = new Error('standard_level must be between 0 and 9'); err.type = 'validation'; throw err;
     }
 
     const db = getUserDbWithAttach();
@@ -495,8 +514,8 @@ router.post('/', (req, res, next) => {
     const exampleSentencesStr = Array.isArray(example_sentences) ? JSON.stringify(example_sentences) : (example_sentences || '[]');
     const sensesStr = senses ? (Array.isArray(senses) ? JSON.stringify(senses) : senses) : null;
 
-    db.prepare('INSERT INTO dict.dictionary (word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, lemma, pos || null, translation || null, phonetic_us || null, phonetic_uk || null, static_frequency || 0, standard_level, collocationsStr, exampleSentencesStr, sensesStr);
+    db.prepare('INSERT INTO dict.dictionary (word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, lemma, pos || null, translation || null, definition_en || null, phonetic_us || null, phonetic_uk || null, static_frequency || 0, standard_level, coca_rank || 0, bnc_rank || 0, collocationsStr, exampleSentencesStr, sensesStr);
 
     const row = db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
     if (row.senses) { try { row.senses = JSON.parse(row.senses); } catch (e) { /* keep raw */ } }
@@ -515,18 +534,18 @@ router.put('/:word_id', (req, res, next) => {
     const existing = db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(req.params.word_id);
     if (!existing) { const err = new Error('Word not found in dictionary'); err.type = 'not_found'; throw err; }
 
-    const { lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses } = req.body;
+    const { lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses } = req.body;
 
-    if (standard_level !== undefined && (standard_level < 1 || standard_level > 10)) {
-      const err = new Error('standard_level must be between 1 and 10'); err.type = 'validation'; throw err;
+    if (standard_level !== undefined && (standard_level < 0 || standard_level > 9)) {
+      const err = new Error('standard_level must be between 0 and 9'); err.type = 'validation'; throw err;
     }
 
     const collocationsStr = collocations !== undefined ? (Array.isArray(collocations) ? JSON.stringify(collocations) : collocations) : existing.collocations;
     const exampleSentencesStr = example_sentences !== undefined ? (Array.isArray(example_sentences) ? JSON.stringify(example_sentences) : example_sentences) : existing.example_sentences;
     const sensesStr = senses !== undefined ? (Array.isArray(senses) ? JSON.stringify(senses) : senses) : existing.senses;
 
-    db.prepare('UPDATE dict.dictionary SET lemma = COALESCE(?, lemma), pos = COALESCE(?, pos), translation = COALESCE(?, translation), phonetic_us = COALESCE(?, phonetic_us), phonetic_uk = COALESCE(?, phonetic_uk), static_frequency = COALESCE(?, static_frequency), standard_level = COALESCE(?, standard_level), collocations = ?, example_sentences = ?, senses = ? WHERE word_id = ?')
-      .run(lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocationsStr, exampleSentencesStr, sensesStr, req.params.word_id);
+    db.prepare('UPDATE dict.dictionary SET lemma = COALESCE(?, lemma), pos = COALESCE(?, pos), translation = COALESCE(?, translation), definition_en = COALESCE(?, definition_en), phonetic_us = COALESCE(?, phonetic_us), phonetic_uk = COALESCE(?, phonetic_uk), static_frequency = COALESCE(?, static_frequency), standard_level = COALESCE(?, standard_level), coca_rank = COALESCE(?, coca_rank), bnc_rank = COALESCE(?, bnc_rank), collocations = ?, example_sentences = ?, senses = ? WHERE word_id = ?')
+      .run(lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocationsStr, exampleSentencesStr, sensesStr, req.params.word_id);
 
     const row = db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(req.params.word_id);
     if (row.senses) { try { row.senses = JSON.parse(row.senses); } catch (e) { /* keep raw */ } }

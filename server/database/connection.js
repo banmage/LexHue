@@ -25,14 +25,20 @@ function initDictionaryDb() {
         definition_en TEXT,
         phonetic_us TEXT,
         phonetic_uk TEXT,
-        static_frequency INTEGER,
-        standard_level INTEGER NOT NULL CHECK(standard_level BETWEEN 1 AND 10),
-        collocations TEXT,
-        example_sentences TEXT,
-        senses TEXT
+        static_frequency INTEGER DEFAULT 0,
+        standard_level INTEGER NOT NULL CHECK(standard_level BETWEEN 0 AND 9),
+        collocations TEXT DEFAULT '[]',
+        example_sentences TEXT DEFAULT '[]',
+        senses TEXT,
+        exchange TEXT,
+        extra TEXT,
+        coca_rank INTEGER DEFAULT 0,
+        bnc_rank INTEGER DEFAULT 0
       );
       CREATE INDEX idx_dict_lemma ON dictionary(lemma);
       CREATE INDEX idx_dict_level ON dictionary(standard_level);
+      CREATE INDEX idx_dict_coca ON dictionary(coca_rank);
+      CREATE INDEX idx_dict_bnc ON dictionary(bnc_rank);
 
       CREATE TABLE lemma_map (
         inflected_form TEXT PRIMARY KEY,
@@ -68,11 +74,11 @@ function seedDictionary(db) {
   // Seed dictionary entries
   const dictData = JSON.parse(fs.readFileSync(path.join(seedDir, 'dictionary.json'), 'utf-8'));
   const stmt = db.prepare(
-    'INSERT OR REPLACE INTO dictionary (word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT OR REPLACE INTO dictionary (word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses, exchange, extra, coca_rank, bnc_rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const insertMany = db.transaction((entries) => {
     for (const e of entries) {
-      stmt.run(e.word_id, e.lemma, e.pos, e.translation, e.phonetic_us, e.phonetic_uk, e.static_frequency, e.standard_level, e.collocations, e.example_sentences, e.senses || null);
+      stmt.run(e.word_id, e.lemma, e.pos, e.translation, e.phonetic_us, e.phonetic_uk, e.static_frequency || 0, e.standard_level, e.collocations || '[]', e.example_sentences || '[]', e.senses || null, null, null, 0, 0);
     }
   });
   insertMany(dictData);

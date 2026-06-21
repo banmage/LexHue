@@ -8,8 +8,6 @@ const MIGRATIONS = [
     version: 1,
     description: 'Initial schema - all tables created in init, ensure schema_version',
     up: (db) => {
-      // Schema version is already set in init, this is a no-op for fresh installs
-      // For existing installs that don't have schema_version, set it
       const row = db.prepare("SELECT value FROM config WHERE key = 'schema_version'").get();
       if (!row) {
         db.prepare("INSERT INTO config (key, value) VALUES ('schema_version', '1')").run();
@@ -21,47 +19,50 @@ const MIGRATIONS = [
     description: 'Add definition_en column to dictionary table',
     up: (db) => {
       try {
-        // 先 attach dictionary db
         const config = require('../config');
-        try {
-          db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`);
-        } catch (e) { /* already attached */ }
-
+        try { db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`); } catch (e) { /* attached */ }
         const cols = db.prepare("PRAGMA dict.table_info(dictionary)").all();
         const hasDefEn = cols.some(c => c.name === 'definition_en');
         if (!hasDefEn) {
           db.exec("ALTER TABLE dict.dictionary ADD COLUMN definition_en TEXT");
-          console.log('[MIGRATE] Added definition_en column to dictionary');
-        } else {
-          console.log('[MIGRATE] definition_en column already exists, skipping');
+          console.log('[MIGRATE] Added definition_en column');
         }
-      } catch (e) {
-        // 如果 dictionary.db 不存在或表不存在，跳过（会在 initDictionaryDb 中创建）
-        console.log('[MIGRATE] Skipping v2 migration:', e.message);
-      }
+      } catch (e) { console.log('[MIGRATE] Skipping v2:', e.message); }
     }
   },
   {
     version: 3,
-    description: 'Add senses column to dictionary table for polysemy support',
+    description: 'Add senses column to dictionary table',
     up: (db) => {
       try {
         const config = require('../config');
-        try {
-          db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`);
-        } catch (e) { /* already attached */ }
-
+        try { db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`); } catch (e) { /* attached */ }
         const cols = db.prepare("PRAGMA dict.table_info(dictionary)").all();
         const hasSenses = cols.some(c => c.name === 'senses');
         if (!hasSenses) {
           db.exec("ALTER TABLE dict.dictionary ADD COLUMN senses TEXT");
-          console.log('[MIGRATE] Added senses column to dictionary');
-        } else {
-          console.log('[MIGRATE] senses column already exists, skipping');
+          console.log('[MIGRATE] Added senses column');
         }
-      } catch (e) {
-        console.log('[MIGRATE] Skipping v3 migration:', e.message);
-      }
+      } catch (e) { console.log('[MIGRATE] Skipping v3:', e.message); }
+    }
+  },
+  {
+    version: 4,
+    description: 'Add exchange, extra, coca_rank, bnc_rank columns; change standard_level to 0-9',
+    up: (db) => {
+      try {
+        const config = require('../config');
+        try { db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`); } catch (e) { /* attached */ }
+        const cols = db.prepare("PRAGMA dict.table_info(dictionary)").all();
+        const colNames = cols.map(c => c.name);
+        if (!colNames.includes('exchange')) db.exec("ALTER TABLE dict.dictionary ADD COLUMN exchange TEXT");
+        if (!colNames.includes('extra')) db.exec("ALTER TABLE dict.dictionary ADD COLUMN extra TEXT");
+        if (!colNames.includes('coca_rank')) db.exec("ALTER TABLE dict.dictionary ADD COLUMN coca_rank INTEGER DEFAULT 0");
+        if (!colNames.includes('bnc_rank')) db.exec("ALTER TABLE dict.dictionary ADD COLUMN bnc_rank INTEGER DEFAULT 0");
+        // 将 standard_level 1-10 映射到 0-9
+        db.exec("UPDATE dict.dictionary SET standard_level = MAX(0, standard_level - 1) WHERE standard_level > 0");
+        console.log('[MIGRATE] Added v4 columns and remapped standard_level');
+      } catch (e) { console.log('[MIGRATE] v4 error:', e.message); }
     }
   }
 ];

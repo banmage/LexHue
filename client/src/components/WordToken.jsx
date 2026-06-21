@@ -18,13 +18,52 @@ const FOREGROUND_COLORS = {
   9: 'text-rose-600 dark:text-rose-400 underline decoration-rose-500 decoration-wavy', // 玫瑰色
 };
 
+// 生成 tooltip 文本
+function getTooltip(token) {
+  if (token.word_id == null) {
+    return '⚠️ 词典中不存在，点击添加';
+  }
+
+  const parts = [];
+
+  // 优先用 best_sense 的翻译
+  if (token.best_sense) {
+    const sense = token.best_sense;
+    if (sense.translation) {
+      parts.push(sense.translation);
+    } else if (sense.definition_en) {
+      parts.push(sense.definition_en.substring(0, 80));
+    }
+    if (sense.pos) {
+      parts.unshift(`(${sense.pos})`);
+    }
+  }
+
+  // 回退到 token 级别的翻译
+  if (parts.length === 0 && token.translation) {
+    parts.push(token.translation);
+  }
+
+  // 回退到 lemma
+  if (parts.length === 0) {
+    parts.push(token.lemma || token.text);
+  }
+
+  // 添加 COCA 排名
+  if (token.coca_rank > 0) {
+    parts.push(`[COCA #${token.coca_rank}]`);
+  }
+
+  return parts.join(' ');
+}
+
 const WordToken = React.memo(function WordToken({ token, hasAnnotation, onClick, isConfirmed }) {
   const handleClick = useCallback((e) => {
     e.stopPropagation();
     onClick && onClick(token);
   }, [token, onClick]);
 
-  // OOV单词：word_id为null表示系统计算时未在词典中找到（真正不在词典中）
+  // OOV单词：word_id为null表示系统计算时未在词典中找到
   const isOOV = token.word_id == null;
 
   // 根据是否已确认选择前景色或背景色
@@ -37,7 +76,7 @@ const WordToken = React.memo(function WordToken({ token, hasAnnotation, onClick,
     return <span>{token.text}</span>;
   }
 
-  // OOV单词特殊样式：斜体 + 粗体 + 更大字号 + 黄色高亮
+  // OOV单词特殊样式
   const oovClass = isOOV ? 'italic font-bold text-xl dark:text-yellow-400' : '';
 
   return (
@@ -46,7 +85,7 @@ const WordToken = React.memo(function WordToken({ token, hasAnnotation, onClick,
         hasAnnotation ? 'border-b-2 border-blue-500' : ''
       } ${oovClass}`}
       onClick={handleClick}
-      title={isOOV ? '⚠️ 词典中不存在，点击添加' : (token.lemma || token.text)}
+      title={getTooltip(token)}
     >
       {token.text}
     </span>

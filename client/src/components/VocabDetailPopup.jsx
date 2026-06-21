@@ -447,19 +447,27 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                   {/* Active sense display */}
                   {(() => {
                     const activeSense = detail.senses[activeSenseIdx] || detail.senses[0];
+                    // 兼容新旧格式: 新格式用 definition_en, 旧格式用 definitions[0].definition
+                    const defText = activeSense.definition_en || activeSense.definitions?.[0]?.definition || '';
+                    const exampleText = activeSense.example || activeSense.definitions?.[0]?.example;
                     return (
                       <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">
-                            {activeSense.pos}
-                          </span>
-                          {activeSense.definitions[0]?.definition && (
-                            <p className="text-sm flex-1">{activeSense.definitions[0].definition}</p>
+                          {activeSense.pos && (
+                            <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">
+                              {activeSense.pos}
+                            </span>
+                          )}
+                          {defText && (
+                            <p className="text-sm flex-1">{defText}</p>
                           )}
                         </div>
-                        {activeSense.definitions[0]?.example && (
+                        {activeSense.translation && (
+                          <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{activeSense.translation}</p>
+                        )}
+                        {exampleText && (
                           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 italic">
-                            "{activeSense.definitions[0].example}"
+                            "{exampleText}"
                           </p>
                         )}
                       </div>
@@ -470,20 +478,22 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                   {detail.senses.length > 1 && (
                     <div className="mt-3 space-y-2">
                       <div className="flex flex-wrap gap-1">
-                        {detail.senses.map((sense, idx) => (
-                          <button
-                            key={idx}
-                            onClick={() => setActiveSenseIdx(idx)}
-                            className={`px-2 py-1 text-xs rounded transition-colors ${
-                              idx === activeSenseIdx
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                            }`}
-                          >
-                            {sense.pos}: {sense.definitions[0]?.definition?.substring(0, 30) || '...'}
-                            {sense.definitions[0]?.definition?.length > 30 ? '...' : ''}
-                          </button>
-                        ))}
+                        {detail.senses.map((sense, idx) => {
+                          const defText = sense.definition_en || sense.definitions?.[0]?.definition || '';
+                          return (
+                            <button
+                              key={idx}
+                              onClick={() => setActiveSenseIdx(idx)}
+                              className={`px-2 py-1 text-xs rounded transition-colors ${
+                                idx === activeSenseIdx
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
+                              }`}
+                            >
+                              {sense.pos}: {defText.substring(0, 30)}{defText.length > 30 ? '...' : ''}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -506,11 +516,29 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                 </div>
               )}
 
+              {/* COCA 排名 */}
+              {detail.coca_rank > 0 && (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">COCA 词频排名</label>
+                  <p className="mt-1 text-sm">
+                    第 <strong className="text-blue-600 dark:text-blue-400">{detail.coca_rank.toLocaleString()}</strong> 位
+                    <span className="text-xs text-gray-400 ml-2">(共 60,000 词)</span>
+                  </p>
+                </div>
+              )}
+
               {/* 难度级别 */}
-              {detail.standard_level && (
+              {detail.standard_level !== null && detail.standard_level !== undefined && (
                 <div>
                   <label className="text-sm text-gray-500 dark:text-gray-400">难度级别</label>
-                  <p className="mt-1">{detail.standard_level}</p>
+                  <p className="mt-1">
+                    <span className="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-sm">
+                      Level {detail.standard_level}
+                    </span>
+                    <span className="text-xs text-gray-400 ml-2">
+                      {detail.standard_level <= 2 ? '基础词汇' : detail.standard_level <= 5 ? '中等词汇' : detail.standard_level <= 7 ? '进阶词汇' : '生僻词汇'}
+                    </span>
+                  </p>
                 </div>
               )}
 
