@@ -40,6 +40,29 @@ const MIGRATIONS = [
         console.log('[MIGRATE] Skipping v2 migration:', e.message);
       }
     }
+  },
+  {
+    version: 3,
+    description: 'Add senses column to dictionary table for polysemy support',
+    up: (db) => {
+      try {
+        const config = require('../config');
+        try {
+          db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`);
+        } catch (e) { /* already attached */ }
+
+        const cols = db.prepare("PRAGMA dict.table_info(dictionary)").all();
+        const hasSenses = cols.some(c => c.name === 'senses');
+        if (!hasSenses) {
+          db.exec("ALTER TABLE dict.dictionary ADD COLUMN senses TEXT");
+          console.log('[MIGRATE] Added senses column to dictionary');
+        } else {
+          console.log('[MIGRATE] senses column already exists, skipping');
+        }
+      } catch (e) {
+        console.log('[MIGRATE] Skipping v3 migration:', e.message);
+      }
+    }
   }
 ];
 

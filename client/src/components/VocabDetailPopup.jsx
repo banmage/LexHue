@@ -10,9 +10,11 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
   const [currentStrangeness, setCurrentStrangeness] = useState(null);
   const [showSuccess, setShowSuccess] = useState(false);
   // OOV单词添加表单
-  const [oovForm, setOovForm] = useState({ translation: '', phonetic: '', pos: '' });
+  const [oovForm, setOovForm] = useState({ translation: '', phonetic: '', pos: '', all_pos: [], senses: null });
   const [saving, setSaving] = useState(false);
   const [autoFilled, setAutoFilled] = useState(false);
+  // Sense disambiguation state
+  const [activeSenseIdx, setActiveSenseIdx] = useState(0);
 
   const fetchDetail = useCallback(async () => {
     const lookupId = wordId || lemma || token?.text;
@@ -93,12 +95,14 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
     if (!token.text) return;
     setSaving(true);
     try {
-      await api.post('/vocab/custom', {
-        word_id: token.text,
+      await api.post('/dictionary', {
+        lemma: token.text.toLowerCase(),
+        pos: oovForm.pos || null,
         translation: oovForm.translation,
-        definition_en: oovForm.definition_en || undefined,
-        phonetic: oovForm.phonetic,
-        pos: oovForm.pos,
+        definition_en: oovForm.definition_en || null,
+        phonetic_us: oovForm.phonetic || null,
+        standard_level: 5,
+        senses: oovForm.senses || null,
       });
       // 刷新页面数据
       onStrangenessChange && onStrangenessChange();
@@ -132,6 +136,8 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
         definition_en: (enData.definition_en || enData.translation || '').substring(0, 300),
         phonetic: zhData.phonetic_us || zhData.phonetic_uk || enData.phonetic || '',
         pos: enData.pos || '',
+        all_pos: enData.all_pos || [],
+        senses: enData.senses || null,
       });
       setAutoFilled(true);
     } catch (err) {
@@ -244,7 +250,32 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                     )}
                   </button>
 
-                  {autoFilled && oovForm.definition_en && (
+                  {autoFilled && oovForm.senses && oovForm.senses.length > 0 ? (
+                    <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 text-sm">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-blue-600 dark:text-blue-400 font-medium">
+                          英文释义
+                          {oovForm.senses.length > 1 && (
+                            <span className="ml-1 text-xs text-gray-400">(多义词，已按常用度排序)</span>
+                          )}
+                        </span>
+                        {oovForm.phonetic && (
+                          <span className="text-xs text-gray-500 dark:text-gray-400">{oovForm.phonetic}</span>
+                        )}
+                      </div>
+                      {oovForm.senses.map((sense, idx) => (
+                        <div key={idx} className={`${idx > 0 ? 'mt-2 pt-2 border-t border-blue-200 dark:border-blue-800' : ''}`}>
+                          <span className="px-1.5 py-0.5 bg-blue-600 text-white text-xs rounded mr-1">{sense.pos}</span>
+                          <span className="text-gray-700 dark:text-gray-300 text-xs leading-relaxed">
+                            {sense.definitions[0]?.definition}
+                          </span>
+                          {sense.definitions[0]?.example && (
+                            <p className="text-xs text-gray-400 mt-0.5 italic">"{sense.definitions[0].example}"</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : autoFilled && oovForm.definition_en && (
                     <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 text-sm">
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-blue-600 dark:text-blue-400 font-medium">英文释义</span>
@@ -290,7 +321,7 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                       />
                     </div>
                     <div>
-                      <label className="text-sm text-gray-500 dark:text-gray-400">词性（可选）</label>
+                      <label className="text-sm text-gray-500 dark:text-gray-400">词性</label>
                       <select
                         value={oovForm.pos}
                         onChange={(e) => setOovForm({ ...oovForm, pos: e.target.value })}
@@ -308,6 +339,29 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                         <option value="det.">限定词 (det.)</option>
                         <option value="phr.">短语 (phr.)</option>
                       </select>
+                      {/* Quick POS toggle buttons from API detection */}
+                      {oovForm.all_pos && oovForm.all_pos.length > 1 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <span className="text-xs text-gray-400">检测到: </span>
+                          {oovForm.all_pos.map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => {
+                                const posMap = { noun: 'n.', verb: 'v.', adjective: 'adj.', adverb: 'adv.', preposition: 'prep.', conjunction: 'conj.', pronoun: 'pron.', determiner: 'det.' };
+                                setOovForm({ ...oovForm, pos: posMap[p] || p });
+                              }}
+                              className={`px-2 py-0.5 text-xs rounded transition-colors ${
+                                oovForm.pos === (p || '')
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-gray-100 dark:bg-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-500'
+                              }`}
+                            >
+                              {p}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <button
@@ -378,16 +432,74 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                 </div>
               )}
 
-              {/* 释义 */}
-              {detail.translation && (
+              {/* 释义 - with sense disambiguation */}
+              {detail.senses && detail.senses.length > 0 ? (
                 <div>
-                  <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
-                  <p className="mt-1">{detail.translation}</p>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-sm text-gray-500 dark:text-gray-400">
+                      释义
+                      {detail.senses.length > 1 && (
+                        <span className="ml-2 text-xs text-blue-500">(多义词 · 已按上下文排序)</span>
+                      )}
+                    </label>
+                  </div>
+
+                  {/* Active sense display */}
+                  {(() => {
+                    const activeSense = detail.senses[activeSenseIdx] || detail.senses[0];
+                    return (
+                      <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">
+                            {activeSense.pos}
+                          </span>
+                          {activeSense.definitions[0]?.definition && (
+                            <p className="text-sm flex-1">{activeSense.definitions[0].definition}</p>
+                          )}
+                        </div>
+                        {activeSense.definitions[0]?.example && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 italic">
+                            "{activeSense.definitions[0].example}"
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Sense tabs for polysemous words */}
+                  {detail.senses.length > 1 && (
+                    <div className="mt-3 space-y-2">
+                      <div className="flex flex-wrap gap-1">
+                        {detail.senses.map((sense, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setActiveSenseIdx(idx)}
+                            className={`px-2 py-1 text-xs rounded transition-colors ${
+                              idx === activeSenseIdx
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
+                            }`}
+                          >
+                            {sense.pos}: {sense.definitions[0]?.definition?.substring(0, 30) || '...'}
+                            {sense.definitions[0]?.definition?.length > 30 ? '...' : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
+              ) : (
+                /* Fallback: single translation display */
+                detail.translation && (
+                  <div>
+                    <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
+                    <p className="mt-1">{detail.translation}</p>
+                  </div>
+                )
               )}
 
-              {/* 词性 */}
-              {detail.pos && (
+              {/* 词性 (single POS display for non-sense entries) */}
+              {!detail.senses && detail.pos && (
                 <div>
                   <label className="text-sm text-gray-500 dark:text-gray-400">词性</label>
                   <p className="mt-1">{detail.pos}</p>

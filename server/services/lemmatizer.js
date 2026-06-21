@@ -33,7 +33,7 @@ function getLemmaMap() {
 function lookupInDict(lemma) {
   const db = getUserDbWithAttach();
   return db.prepare(
-    'SELECT word_id, lemma, pos, translation, phonetic_us, phonetic_uk, standard_level, collocations, example_sentences FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
+    'SELECT word_id, lemma, pos, translation, phonetic_us, phonetic_uk, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
   ).get(lemma) || null;
 }
 
@@ -236,6 +236,12 @@ function findLemma(word) {
   for (const candidate of candidates) {
     const dictEntry = lookupInDict(candidate);
     if (dictEntry) {
+      // Auto-register: save the inflected form → lemma mapping for future lookups
+      try {
+        const { addLemmaMapping } = require('./lemmaHelper');
+        addLemmaMapping(cleaned, candidate);
+        if (lower !== cleaned) addLemmaMapping(lower, candidate);
+      } catch (e) { /* non-critical */ }
       return { lemma: candidate, dictEntry, method: 'rule' };
     }
   }
@@ -259,7 +265,7 @@ function findLemma(word) {
  * Add a new word to the dictionary.
  * Returns the created entry.
  */
-function addWordToDict({ lemma, pos = null, translation = null, definition_en = null, standard_level = 5 }) {
+function addWordToDict({ lemma, pos = null, translation = null, definition_en = null, standard_level = 5, senses = null }) {
   const db = getUserDbWithAttach();
   const id = lemma.toLowerCase();
 
@@ -268,9 +274,11 @@ function addWordToDict({ lemma, pos = null, translation = null, definition_en = 
     return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
   }
 
+  const sensesStr = senses ? JSON.stringify(senses) : null;
+
   db.prepare(
-    'INSERT INTO dict.dictionary (word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, lemma, pos, translation, definition_en, null, null, 0, standard_level, '[]', '[]');
+    'INSERT INTO dict.dictionary (word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, lemma, pos, translation, definition_en, null, null, 0, standard_level, '[]', '[]', sensesStr);
 
   return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
 }
@@ -307,66 +315,89 @@ async function fetchFromFreeDictionary(word) {
       }
     }
     
-    // Extract meanings - prefer common POS like conjunction, preposition, adverb
-    let pos = null, definition_en = null;
-    const commonPos = ['conjunction', 'preposition', 'adverb', 'pronoun', 'verb', 'noun', 'adjective'];
-    
+    // Extract ALL meanings grouped by POS
+    // Each sense: { pos, definitions: [{definition, example, synonyms, antonyms}] }
+    const allSenses = [];
     if (entry.meanings && entry.meanings.length > 0) {
-      // First, try to find a meaning with common POS
-      let selectedMeaning = entry.meanings[0];
-      for (const posType of commonPos) {
-        const meaning = entry.meanings.find(m => m.partOfSpeech === posType);
-        if (meaning) {
-          selectedMeaning = meaning;
-          break;
-        }
-      }
-      
-      pos = selectedMeaning.partOfSpeech;
-      
-      if (selectedMeaning.definitions && selectedMeaning.definitions.length > 0) {
-        definition_en = selectedMeaning.definitions[0].definition;
-      }
-      
-      // If there are multiple meanings, combine them
-      if (entry.meanings.length > 1) {
-        const otherDefs = [];
-        for (const meaning of entry.meanings) {
-          if (meaning !== selectedMeaning && meaning.definitions && meaning.definitions.length > 0) {
-            const def = meaning.definitions[0].definition;
-            if (def && !definition_en.includes(def)) {
-              otherDefs.push(`${meaning.partOfSpeech}: ${def}`);
-            }
-          }
-        }
-        if (otherDefs.length > 0) {
-          definition_en += '; ' + otherDefs.join('; ');
-        }
-      }
-    }
-    
-    // Extract example sentences (up to 2)
-    const example_sentences = [];
-    if (entry.meanings) {
       for (const meaning of entry.meanings) {
+        const sense = {
+          pos: meaning.partOfSpeech,
+          definitions: [],
+        };
         if (meaning.definitions) {
           for (const def of meaning.definitions) {
-            if (def.example && example_sentences.length < 2) {
-              example_sentences.push(def.example);
-            }
+            sense.definitions.push({
+              definition: def.definition || '',
+              example: def.example || null,
+              synonyms: def.synonyms || [],
+              antonyms: def.antonyms || [],
+            });
           }
+        }
+        allSenses.push(sense);
+      }
+    }
+
+    // Determine the primary POS using a priority heuristic
+    // Priority: verb > noun > adjective > adverb > pronoun > preposition > conjunction > other
+    const posPriority = ['verb', 'noun', 'adjective', 'adverb', 'pronoun', 'preposition', 'conjunction', 'determiner', 'interjection', 'exclamation'];
+    let primaryPos = null;
+    let primaryDefinition = null;
+
+    for (const priority of posPriority) {
+      const sense = allSenses.find(s => s.pos === priority);
+      if (sense && sense.definitions.length > 0) {
+        primaryPos = sense.pos;
+        primaryDefinition = sense.definitions[0].definition;
+        break;
+      }
+    }
+
+    // Fallback: use first available
+    if (!primaryPos && allSenses.length > 0) {
+      primaryPos = allSenses[0].pos;
+      primaryDefinition = allSenses[0].definitions[0]?.definition || null;
+    }
+
+    // Build combined definition_en: primary first, then others
+    const definitionParts = [];
+    if (primaryDefinition) {
+      definitionParts.push(primaryDefinition);
+    }
+    for (const sense of allSenses) {
+      if (sense.pos !== primaryPos && sense.definitions.length > 0) {
+        const def = sense.definitions[0].definition;
+        if (def && !definitionParts.includes(def)) {
+          definitionParts.push(`[${sense.pos}] ${def}`);
         }
       }
     }
-    
+    const combinedDefinition = definitionParts.join('; ') || null;
+
+    // Extract example sentences (up to 3, from all senses)
+    const exampleSentences = [];
+    for (const sense of allSenses) {
+      for (const def of sense.definitions) {
+        if (def.example && exampleSentences.length < 3) {
+          exampleSentences.push(def.example);
+        }
+      }
+    }
+
+    // Collect all unique POS tags
+    const allPos = [...new Set(allSenses.map(s => s.pos).filter(Boolean))];
+
     return {
-      word: entry.word,  // The canonical word form from API
+      word: entry.word,
       phonetic: phonetic || null,
       phonetic_us: phonetic_us || null,
       phonetic_uk: phonetic_uk || null,
-      pos: pos || null,
-      definition_en: definition_en || null,
-      example_sentences: example_sentences.length > 0 ? example_sentences : null,
+      pos: primaryPos || null,
+      all_pos: allPos,
+      definition_en: combinedDefinition,
+      primary_definition: primaryDefinition,
+      senses: allSenses,
+      example_sentences: exampleSentences.length > 0 ? exampleSentences : null,
     };
   } catch (e) {
     console.error('Free Dictionary API error:', e.message);

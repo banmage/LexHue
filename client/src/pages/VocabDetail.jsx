@@ -99,8 +99,32 @@ export default function VocabDetail() {
           </div>
         )}
 
-        {/* Translation */}
-        {detail?.translation && (
+        {/* Translation / Senses */}
+        {detail?.senses && detail.senses.length > 0 ? (
+          <div className="mb-4">
+            <label className="text-sm text-gray-500 dark:text-gray-400">
+              释义
+              {detail.senses.length > 1 && (
+                <span className="ml-2 text-xs text-blue-500">(多义词)</span>
+              )}
+            </label>
+            <div className="mt-2 space-y-2">
+              {detail.senses.map((sense, idx) => (
+                <div key={idx} className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">{sense.pos}</span>
+                    {sense.definitions[0]?.definition && (
+                      <p className="text-sm">{sense.definitions[0].definition}</p>
+                    )}
+                  </div>
+                  {sense.definitions[0]?.example && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 italic">"{sense.definitions[0].example}"</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : detail?.translation && (
           <div className="mb-4">
             <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
             <p className="mt-1">{detail.translation}</p>
