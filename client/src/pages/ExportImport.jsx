@@ -16,7 +16,7 @@ export default function ExportImport() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `wordmaster_export_${Date.now()}.json`;
+      a.download = `LexHue_export_${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -35,7 +35,7 @@ export default function ExportImport() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `wordmaster_vocab_${Date.now()}.csv`;
+      a.download = `LexHue_vocab_${Date.now()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {

@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul 2>&1
-REM WordMaster Local - Startup Script (Windows)
+@REM LexHue - Startup Script (Windows)
 
 echo =========================================
-echo   WordMaster - 英语单词学习辅助系统
+echo   LexHue - 英语单词学习辅助系统
 echo =========================================
 echo.
 
@@ -52,16 +52,16 @@ cd ..
 
 echo.
 echo =========================================
-echo   启动 WordMaster...
+echo   启动 LexHue...
 echo   后端: http://localhost:3000
 echo   前端: http://localhost:5173
 echo =========================================
 echo.
 
 REM Start server
-start "WordMaster Server" cmd /c "cd server && node index.js"
+start "LexHue Server" cmd /c "cd server && node index.js"
 
 REM Start client
-start "WordMaster Client" cmd /c "cd client && npm run dev"
+start "LexHue Client" cmd /c "cd client && npm run dev"
 
 echo 服务已启动，请在浏览器中访问 http://localhost:5173

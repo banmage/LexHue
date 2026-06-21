@@ -20,7 +20,7 @@ router.get('/json', (req, res, next) => {
   try {
     const data = exportJson();
     res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename=wordmaster_export_${Date.now()}.json`);
+    res.setHeader('Content-Disposition', `attachment; filename=LexHue_export_${Date.now()}.json`);
     res.json(data);
   } catch (e) {
     next(e);
@@ -56,7 +56,7 @@ router.get('/csv', (req, res, next) => {
   try {
     const csv = exportCsv();
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename=wordmaster_vocab_${Date.now()}.csv`);
+    res.setHeader('Content-Disposition', `attachment; filename=LexHue_vocab_${Date.now()}.csv`);
     // BOM for Excel compatibility
     res.send('\uFEFF' + csv);
   } catch (e) {

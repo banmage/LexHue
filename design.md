@@ -37,7 +37,7 @@
 ## 3. 项目结构
 
 ```
-wordmaster-local/
+LexHue/
 ├── server/
 │   ├── package.json
 │   ├── index.js                # 入口，启动服务

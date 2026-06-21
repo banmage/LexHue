@@ -77,7 +77,7 @@ export default function Home() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold mb-1">仪表板</h1>
-        <p className="text-gray-500 dark:text-gray-400">欢迎使用 WordMaster 英语单词学习系统</p>
+        <p className="text-gray-500 dark:text-gray-400">欢迎使用 LexHue 英语生词标引系统</p>
       </div>
 
       {/* 升级提示 */}

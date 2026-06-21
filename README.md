@@ -1,11 +1,11 @@
-# WordMaster - 英语单词学习辅助系统
+# LexHue - 英语生词标引
 
 本地单机版英语单词学习 Web 应用，支持阅读标注、逐档复习、标签管理、词典管理、用户等级系统等功能。
 
 ## 功能特性
 
-- **自适应测评**：通过交互式测评确定用户英语水平等级（从 Level 4 开始）
-- **用户等级系统**：根据掌握的词汇量自动升级（掌握 80% 当前等级词汇可升级）
+- **自适应测评**：通过交互式测评确定用户英语水平等级
+- **用户等级系统**：根据掌握的词汇量自动升级
 - **文章阅读**：导入英文文章，自动标注词汇难度，支持点击查询
 - **划选标注陌生度**：鼠标拖拽选中文字，直接标注为指定陌生度（1/3/5/7/9）
 - **自动添加新词**：划选未收录的单词时，自动通过词形还原找到原型并添加到词典
@@ -21,7 +21,7 @@
 - **后端**：Node.js + Express + better-sqlite3
 - **前端**：React 18 + Vite + Tailwind CSS
 - **数据库**：SQLite（双文件：dictionary.db + userdata.db）
-- **词形还原**：自研（lemma_map 340+ 条不规则变化 + 20+ 种规则后缀剥离）
+- **词形还原**：自研（lemma_map 10万+ 条词形映射 + 20+ 种规则后缀剥离）
 
 ## 快速开始
 
@@ -54,6 +54,11 @@ cd client && npm install
 # 初始化数据库
 cd server && node database/init.js
 
+# 导入词典数据（需要先将数据文件放到项目目录）
+cd server && node scripts/import-coca.js
+cd server && node scripts/import-ecdict-supplement.js
+cd server && node scripts/import-lemma.js
+
 # 启动后端（端口 3000）
 cd server && node index.js
 
@@ -67,7 +72,7 @@ cd client && npm run build
 ## 项目结构
 
 ```
-wordmaster-local/
+LexHue/
 ├── server/                 # 后端
 │   ├── index.js           # 入口
 │   ├── config.js          # 配置
@@ -75,7 +80,7 @@ wordmaster-local/
 │   │   ├── connection.js  # 连接管理
 │   │   ├── init.js        # 初始化
 │   │   ├── migrate.js     # 版本迁移
-│   │   └── seed/          # 初始数据（372 词条 + 340 词形映射）
+│   │   └── seed/          # 初始数据
 │   ├── routes/            # API 路由
 │   │   ├── articles.js
 │   │   ├── vocab.js
@@ -91,8 +96,10 @@ wordmaster-local/
 │   │   ├── levelTest.js   # 自适应测评
 │   │   ├── exportService.js # 导出/恢复
 │   │   └── lemmatizer.js  # 词形还原服务
-│   └── middleware/
-│       └── errorHandler.js
+│   └── data/
+│       ├── dictionary.db   # 词典数据库（6万+ 词条）
+│       ├── audio/          # 发音文件目录
+│       └── userdata.db     # 用户数据
 ├── client/                # 前端
 │   ├── src/
 │   │   ├── pages/         # 页面组件（11 个页面）
@@ -100,58 +107,15 @@ wordmaster-local/
 │   │   ├── api/           # API 客户端
 │   │   └── utils/         # 工具函数
 │   └── ...
-├── design.md              # 详细设计文档 V1.1
-├── design_bak.md          # 原始设计文档备份
+├── design.md              # 详细设计文档
 ├── start.sh               # 启动脚本 (Linux/Mac)
 ├── start.bat              # 启动脚本 (Windows)
 └── README.md
 ```
 
-## API 文档
-
-基础 URL: `http://localhost:3000/api`
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | /api/config | 获取配置 |
-| PUT | /api/config | 更新配置 |
-| POST | /api/level-test/start | 开始测评 |
-| POST | /api/level-test/feedback | 提交反馈（easy/hard/confirm/skip/cancel） |
-| POST | /api/articles | 导入文章 |
-| GET | /api/articles | 文章列表 |
-| GET | /api/articles/:id | 文章详情 |
-| PUT | /api/articles/:id | 更新文章 |
-| DELETE | /api/articles/:id | 删除文章 |
-| POST | /api/articles/batch-tag | 批量打标 |
-| POST | /api/articles/:id/batch-review | 批量复习 |
-| GET | /api/vocab | 词汇列表 |
-| GET | /api/vocab/stats | 词汇统计 + 升级进度 |
-| POST | /api/vocab/upgrade-level | 升级用户等级 |
-| GET | /api/vocab/:word_id | 词汇详情 |
-| PUT | /api/vocab/:word_id/strangeness | 逐档调整陌生度 |
-| PUT | /api/vocab/:word_id/set-strangeness | 直接设置陌生度值 |
-| DELETE | /api/vocab/:word_id | 删除词汇 |
-| POST | /api/vocab/batch-delete | 批量删除 |
-| POST | /api/vocab/custom | 添加自定义词 |
-| GET | /api/vocab/review | 复习列表 |
-| GET | /api/tags | 标签列表 |
-| POST | /api/tags | 创建标签 |
-| PUT | /api/tags/:id | 重命名标签 |
-| DELETE | /api/tags/:id | 删除标签 |
-| POST | /api/dictionary/auto-add | 自动添加单词（词形还原 + 等级估算） |
-| GET | /api/dictionary/search | 搜索词典（分页 + 等级筛选） |
-| GET | /api/dictionary/:word_id | 词典详情 |
-| POST | /api/dictionary | 添加词条 |
-| PUT | /api/dictionary/:word_id | 更新词条 |
-| DELETE | /api/dictionary/:word_id | 删除词条 |
-| GET | /api/export/json | 导出 JSON |
-| POST | /api/import/json | 导入 JSON |
-| GET | /api/export/csv | 导出 CSV |
-| GET | /api/backup/db | 备份数据库 |
-
 ## 数据说明
 
-- `server/data/dictionary.db` - 词典数据库（372 词条，Level 1-10 分布）
+- `server/data/dictionary.db` - 词典数据库（6万+ 词条，COCA 6万 + ECDICT 补充）
 - `server/data/userdata.db` - 用户数据（配置、词汇、文章、批注、修改日志）
 - `server/data/audio/` - 音频文件目录（按首字母分目录）
 
@@ -159,7 +123,7 @@ wordmaster-local/
 
 系统支持以下词形还原规则（按优先级）：
 
-1. **lemma_map 映射表**：340+ 条不规则变化（went→go, cities→city 等）
+1. **lemma_map 映射表**：10万+ 条词形映射（was→be, children→child, running→run 等）
 2. **直接词典查询**：词本身可能就是原型
 3. **规则后缀剥离**：
    - `-ied → -y`（carried→carry）
@@ -169,16 +133,28 @@ wordmaster-local/
    - `-ly/-ness/-ment/-tion/-sion/-ity` 等学术后缀
    - `-es/-s`（boxes→box, cats→cat）
 
-## 新词等级估算
+## 单词难度分级
 
-当用户划选未收录的单词时，系统通过以下启发式规则估算等级：
+基于 COCA 词频排名，将单词难度分为 10 级（0-9）：
 
-| 条件 | 等级 |
-|------|------|
-| 词长 ≤ 3 | Level 2 |
-| 词长 = 4 | Level 3 |
-| 含学术后缀（-tion/-sion/-ment 等） | Level 6 |
-| 含中等后缀（-ful/-less/-ly 等） | Level 5 |
-| 词长 ≥ 10 | Level 7 |
-| 词长 ≥ 8 | Level 6 |
-| 默认 | Level 5 |
+| Level | COCA Rank | 说明 |
+|-------|-----------|------|
+| 0 | 1 - 500 | 最核心词 |
+| 1 | 501 - 1000 | 极高频词 |
+| 2 | 1001 - 2000 | 高频词 |
+| 3 | 2001 - 3000 | 中高频词 |
+| 4 | 3001 - 5000 | 中等词 |
+| 5 | 5001 - 8000 | 中低频词 |
+| 6 | 8001 - 12000 | 低频词 |
+| 7 | 12001 - 20000 | 较生僻词 |
+| 8 | 20001 - 60000 | 生僻词 |
+| 9 | 无 COCA 数据 | 极生僻词 |
+
+## 陌生度说明
+
+陌生度（strangeness）是用户个人对单词的熟悉程度，与单词难度（standard_level）是两个不同的概念：
+
+- **单词难度**：基于 COCA 词频，所有用户共享同一个值
+- **陌生度**：用户个人的感受，初始值由系统根据单词难度和用户等级计算，用户可手动调整
+
+陌生度值：1（已掌握）→ 3 → 5 → 7 → 9（完全不认识）

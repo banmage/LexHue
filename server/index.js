@@ -44,5 +44,5 @@ if (fs.existsSync(clientDist)) {
 app.use(errorHandler);
 
 app.listen(config.port, () => {
-  console.log(`[SERVER] WordMaster running at http://localhost:${config.port}`);
+  console.log(`[SERVER] LexHue running at http://localhost:${config.port}`);
 });

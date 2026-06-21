@@ -1,7 +1,7 @@
 {
-  "name": "wordmaster-server",
+  "name": "lexhue-server",
   "version": "1.0.0",
-  "description": "WordMaster Local - English Word Learning System Server",
+  "description": "LexHue - 英语生词标引系统后端",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

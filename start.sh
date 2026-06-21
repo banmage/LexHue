@@ -1,5 +1,5 @@
 #!/bin/bash
-# WordMaster Local - Startup Script (Linux/Mac/WSL)
+# LexHue - Startup Script (Linux/Mac/WSL)
 
 set -e
 
@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "========================================="
-echo "  WordMaster - 英语单词学习辅助系统"
+echo "  LexHue - 英语生词标引"
 echo "========================================="
 echo ""
 
@@ -53,7 +53,7 @@ cd ..
 
 echo ""
 echo "========================================="
-echo "  启动 WordMaster..."
+echo "  启动 LexHue..."
 echo "  后端: http://localhost:3000"
 echo "  前端: http://localhost:5173"
 echo "========================================="
@@ -74,7 +74,7 @@ cd ..
 # Graceful shutdown on Ctrl+C
 cleanup() {
   echo ""
-  echo "Shutting down WordMaster..."
+  echo "Shutting down LexHue..."
   kill $SERVER_PID $CLIENT_PID 2>/dev/null
   wait $SERVER_PID $CLIENT_PID 2>/dev/null
   echo "Stopped."

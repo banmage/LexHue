@@ -52,7 +52,7 @@ export default function Layout({ children }) {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <h1 className="text-xl font-bold text-blue-600 dark:text-blue-400">WordMaster</h1>
+            <h1 className="text-xl font-bold text-blue-600 dark:text-blue-400">LexHue</h1>
           </div>
           <button
             onClick={toggleDarkMode}
