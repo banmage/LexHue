@@ -17,7 +17,7 @@ const readline = require('readline');
 const { getDictDb } = require('../database/connection');
 
 // ============ 配置 ============
-const ECDICT_CSV = path.join(__dirname, '..', '..', '..', 'ECDICT', 'ecdict.csv');
+const ECDICT_CSV = '/home/joylix/projects/dict/ECDICT/ecdict.csv';
 const BATCH_SIZE = 2000; // 每批写入量
 
 // ============ 过滤规则 ============

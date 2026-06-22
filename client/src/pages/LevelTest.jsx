@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
+import { renderTokens } from '../utils/tokenRenderer';
+import VocabDetailPopup from '../components/VocabDetailPopup';
+import { STRANGENESS, STRANGENESS_BG, STRANGENESS_FG, STRANGENESS_LEVELS } from '../constants/strangeness';
 
 export default function LevelTest() {
   const navigate = useNavigate();
@@ -13,6 +16,9 @@ export default function LevelTest() {
   const [finalLevel, setFinalLevel] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // 词汇弹窗
+  const [selectedToken, setSelectedToken] = useState(null);
+  const [showVocabPopup, setShowVocabPopup] = useState(false);
 
   const startTest = async () => {
     setLoading(true);
@@ -71,7 +77,7 @@ export default function LevelTest() {
           <div className="text-5xl mb-4">🔄</div>
           <h1 className="text-2xl font-bold mb-2">测评已取消</h1>
           <p className="text-gray-600 dark:text-gray-400 mb-6">
-            您可以随时重新开始测评。当前默认等级为 <strong>Level 4</strong>。
+            您可以随时重新开始测评。当前默认等级为 <strong>L4</strong>。
           </p>
           <div className="flex gap-3 justify-center">
             <button
@@ -99,10 +105,10 @@ export default function LevelTest() {
           根据您的反馈，系统评估您的英语水平为
         </p>
         <p className="text-4xl font-bold text-blue-600 dark:text-blue-400 mb-6">
-          Level {finalLevel}
+          L{finalLevel}
         </p>
         <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4 mb-6 text-sm text-blue-700 dark:text-blue-300">
-          <p>📖 测评文章等级: <strong>Level {finalLevel}</strong></p>
+          <p>📖 测评文章等级: <strong>L{finalLevel}</strong></p>
           <p className="mt-1">系统将根据您的等级自动标注文章中的词汇难度。</p>
           <p className="mt-1">随着您掌握更多词汇，等级会自动提升。</p>
         </div>
@@ -130,7 +136,7 @@ export default function LevelTest() {
       <div className="max-w-lg mx-auto text-center py-12">
         <h1 className="text-2xl font-bold mb-4">英语水平测评</h1>
         <p className="text-gray-600 dark:text-gray-400 mb-4">
-          系统会从 <strong>Level 4</strong> 的文章开始，根据您的反馈自动调整难度。
+          系统会从 <strong>L4</strong> 的文章开始，根据您的反馈自动调整难度。
         </p>
         <div className="bg-gray-50 dark:bg-gray-800 rounded-lg p-4 mb-6 text-sm text-left">
           <p className="font-medium mb-2">测评说明：</p>
@@ -163,7 +169,7 @@ export default function LevelTest() {
             第 {asked + 1} 题
           </span>
           <span className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-full text-sm font-medium">
-            Level {level}
+            L{level}
           </span>
         </div>
       </div>
@@ -174,17 +180,21 @@ export default function LevelTest() {
         </div>
       )}
 
-      {/* 文章区域 */}
+      {/* 文章区域 — 使用与阅读页面相同的颜色标注渲染 */}
       {text && (
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-lg font-semibold">{text.title}</h2>
             <span className="text-xs px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-gray-500 dark:text-gray-400">
-              等级 {level}
+              L{level}
             </span>
           </div>
-          <div className="prose dark:prose-invert max-w-none leading-relaxed whitespace-pre-wrap text-base">
-            {text.content}
+          <div className="prose dark:prose-invert max-w-none leading-relaxed whitespace-pre-wrap text-base select-text">
+            {text.tokens && text.tokens.length > 0 ? (
+              renderTokens(text.tokens, [], null, new Set())
+            ) : (
+              text.content
+            )}
           </div>
         </div>
       )}
@@ -223,7 +233,7 @@ export default function LevelTest() {
             disabled={loading}
             className="px-4 py-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 transition-colors"
           >
-            跳过测评 (默认 Level 4)
+            跳过测评 (默认 L4)
           </button>
           <button
             onClick={() => submitFeedback('cancel')}
@@ -234,6 +244,20 @@ export default function LevelTest() {
           </button>
         </div>
       </div>
+
+      {/* Vocab Detail Popup */}
+      {showVocabPopup && (
+        <VocabDetailPopup
+          token={selectedToken}
+          wordId={selectedToken?.word_id}
+          lemma={selectedToken?.lemma}
+          onClose={() => {
+            setShowVocabPopup(false);
+            setSelectedToken(null);
+          }}
+          onStrangenessChange={() => {}}
+        />
+      )}
     </div>
   );
 }

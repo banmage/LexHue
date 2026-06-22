@@ -145,12 +145,37 @@ export default function VocabDetail() {
                 Level {detail.standard_level}
               </span>
               <span className="text-xs text-gray-400 ml-2">
-                {detail.standard_level <= 2 ? '基础词汇' : detail.standard_level <= 5 ? '中等词汇' : detail.standard_level <= 7 ? '进阶词汇' : '生僻词汇'}
+                {detail?.standard_level <= 2 ? '基础词汇' : detail?.standard_level <= 5 ? '中等词汇' : detail?.standard_level <= 7 ? '进阶词汇' : '生僻词汇'}
               </span>
-              {detail?.coca_rank > 0 && (
-                <span className="text-xs text-gray-400 ml-2">(COCA 排名: #{detail.coca_rank.toLocaleString()})</span>
-              )}
             </p>
+          </div>
+        )}
+
+        {/* 近义词 */}
+        {detail?.synonyms && detail.synonyms.length > 0 && (
+          <div className="mb-4">
+            <label className="text-sm text-gray-500 dark:text-gray-400">近义词</label>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {detail.synonyms.map((s, i) => (
+                <span key={i} className="px-2 py-0.5 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 text-xs rounded">
+                  {s.lemma}{s.pos ? ` (${s.pos})` : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 反义词 */}
+        {detail?.antonyms && detail.antonyms.length > 0 && (
+          <div className="mb-4">
+            <label className="text-sm text-gray-500 dark:text-gray-400">反义词</label>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {detail.antonyms.map((a, i) => (
+                <span key={i} className="px-2 py-0.5 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-xs rounded">
+                  {a.lemma}{a.pos ? ` (${a.pos})` : ''}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 

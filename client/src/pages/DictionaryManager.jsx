@@ -14,12 +14,13 @@ export default function DictionaryManager() {
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [sort, setSort] = useState('freq');
   const limit = 30;
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      let url = `/dictionary/search?page=${page}&limit=${limit}`;
+      let url = `/dictionary/search?page=${page}&limit=${limit}&sort=${sort}`;
       if (search) url += `&q=${encodeURIComponent(search)}`;
       if (levelFilter) url += `&level=${levelFilter}`;
       const data = await api.get(url);
@@ -31,7 +32,7 @@ export default function DictionaryManager() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, levelFilter]);
+  }, [page, search, levelFilter, sort]);
 
   useEffect(() => {
     loadData();
@@ -144,13 +145,37 @@ export default function DictionaryManager() {
           className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800"
         >
           <option value="">全部等级</option>
-          {[1,2,3,4,5,6,7,8,9,10].map(l => (
-            <option key={l} value={l}>Level {l}</option>
+          {[0,1,2,3,4,5,6,7,8,9].map(l => (
+            <option key={l} value={l}>L{l}</option>
           ))}
         </select>
         <button type="submit" className="px-4 py-1.5 text-sm bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600">
           搜索
         </button>
+        <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 rounded-lg p-1 ml-2">
+          <button
+            type="button"
+            onClick={() => { setSort('freq'); setPage(1); }}
+            className={`px-3 py-1 text-sm rounded-md transition-colors ${
+              sort === 'freq'
+                ? 'bg-white dark:bg-gray-700 shadow-sm'
+                : 'text-gray-600 dark:text-gray-400'
+            }`}
+          >
+            按词频
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSort('alpha'); setPage(1); }}
+            className={`px-3 py-1 text-sm rounded-md transition-colors ${
+              sort === 'alpha'
+                ? 'bg-white dark:bg-gray-700 shadow-sm'
+                : 'text-gray-600 dark:text-gray-400'
+            }`}
+          >
+            按字母
+          </button>
+        </div>
       </form>
 
       {/* Edit/Create Form */}

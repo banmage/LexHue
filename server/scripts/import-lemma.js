@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { getDictDb } = require('../database/connection');
 
-const LEMMA_TXT = '/home/jlx/projects/ECDICT/lemma.en.txt';
+const LEMMA_TXT = '/home/joylix/projects/dict/ECDICT/lemma.en.txt';
 const BATCH_SIZE = 5000;
 
 function main() {

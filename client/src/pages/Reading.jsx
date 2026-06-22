@@ -3,16 +3,13 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api';
 import { renderTokens } from '../utils/tokenRenderer';
 import VocabDetailPopup from '../components/VocabDetailPopup';
-import ColorLegend from '../components/ColorLegend';
 
-// 陌生度颜色配置
-const STRANGENESS_CONFIG = {
-  1: { label: '已掌握', bgColor: 'bg-gray-300 dark:bg-gray-600', fgColor: 'text-gray-700 dark:text-gray-300', dot: 'bg-gray-400' },
-  3: { label: '基本认识', bgColor: 'bg-cyan-200 dark:bg-cyan-800', fgColor: 'text-cyan-600 dark:text-cyan-400', dot: 'bg-cyan-500' },
-  5: { label: '有些陌生', bgColor: 'bg-amber-200 dark:bg-amber-700', fgColor: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
-  7: { label: '比较陌生', bgColor: 'bg-violet-200 dark:bg-violet-700', fgColor: 'text-violet-600 dark:text-violet-400', dot: 'bg-violet-500' },
-  9: { label: '完全不认识', bgColor: 'bg-rose-200 dark:bg-rose-800', fgColor: 'text-rose-600 dark:text-rose-400', dot: 'bg-rose-500' },
-};
+import { STRANGENESS, STRANGENESS_BG, STRANGENESS_FG, STRANGENESS_DOT, STRANGENESS_LEVELS } from '../constants/strangeness';
+
+// 辅助：获取陌生度样式
+const sBg = (lv) => STRANGENESS_BG[lv] || 'bg-gray-100 dark:bg-gray-700';
+const sFg = (lv) => STRANGENESS_FG[lv] || 'text-gray-600 dark:text-gray-300';
+const sLabel = (lv) => STRANGENESS[lv]?.label || lv;
 
 export default function Reading() {
   const { articleId } = useParams();
@@ -26,6 +23,8 @@ export default function Reading() {
   const [error, setError] = useState(null);
   // 用户已确认的单词 ID 集合（用于区分前景色/背景色显示）
   const [confirmedWordIds, setConfirmedWordIds] = useState(new Set());
+  // 用户等级（用于筛选超纲词汇）
+  const [userLevel, setUserLevel] = useState(null);
 
   // 划选标注陌生度
   const [selectionMenu, setSelectionMenu] = useState(null);
@@ -63,6 +62,11 @@ export default function Reading() {
   useEffect(() => {
     loadArticle();
     loadConfirmedWords();
+    // 加载用户等级
+    api.get('/config').then(data => {
+      const config = data?.data || data || {};
+      setUserLevel(parseInt(config.user_level || '3', 10));
+    }).catch(() => {});
   }, [loadArticle, loadConfirmedWords]);
 
   // 统计各陌生度的词汇数量（按唯一 word_id 去重）
@@ -158,52 +162,102 @@ export default function Reading() {
 
     const rect = range.getBoundingClientRect();
 
+    // 找到选中范围内的第一个有 word_id 的 token
+    const selectedTokens = tokens.filter(t =>
+      t.is_word &&
+      t.start_char >= startChar &&
+      t.end_char <= endChar
+    );
+
+    if (selectedTokens.length === 0) {
+      setSelectionMenu(null);
+      return;
+    }
+
+    const firstToken = selectedTokens[0];
+    const wordId = firstToken.word_id;
+    const lemma = firstToken.lemma || firstToken.text;
+
+    // 立即显示快捷菜单（只有陌生度按钮）
     setSelectionMenu({
       x: rect.left + rect.width / 2,
       y: rect.top,
       text: expandedText,
       startChar,
       endChar,
+      token: firstToken,
+      wordId,
+      lemma,
+      detail: null, // 先不显示详情
+      currentStrangeness: firstToken.strangeness || null,
     });
-  }, [article]);
-  // 划选后设置陌生度
-  const handleSelectionStrangeness = useCallback(async (strangeness) => {
+
+    // 后台获取详情
+    if (wordId) {
+      api.get(`/dictionary/${wordId}`).then(data => {
+        const detail = data?.data || data;
+        if (detail && detail.word_id) {
+          setSelectionMenu(prev => prev ? { ...prev, detail } : null);
+        }
+      }).catch(() => {
+        // 忽略错误，保持快捷菜单
+      });
+    }
+  }, [article, tokens]);
+
+  // 划选后调整陌生度（方向式）
+  const handleSelectionStrangenessDirection = useCallback(async (direction) => {
     if (!selectionMenu) return;
 
-    const selectedTokens = tokens.filter(t =>
-      t.is_word &&
-      t.start_char >= selectionMenu.startChar &&
-      t.end_char <= selectionMenu.endChar
-    );
-
-    // 分离已有 word_id 的词和 OOV 词
-    const existingWordIds = [...new Set(selectedTokens.filter(t => t.word_id).map(t => t.word_id))];
-    const oovTokens = selectedTokens.filter(t => !t.word_id);
+    const wordId = selectionMenu.wordId;
+    const tokenText = selectionMenu.text;
 
     try {
-      // 处理已有词典记录的词
-      for (const wordId of existingWordIds) {
-        await api.put(`/vocab/${wordId}/set-strangeness`, { strangeness });
-      }
-
-      // 处理 OOV 词：先添加到词典，再设置陌生度
-      for (const token of oovTokens) {
-        const result = await api.post('/dictionary/auto-add', {
-          word: token.text,
-          strangeness,
+      if (wordId) {
+        // 已有词典记录，直接调整陌生度
+        const result = await api.put(`/vocab/${wordId}/strangeness`, {
+          direction,
+          current_strangeness: selectionMenu.currentStrangeness,
         });
-        if (result?.data?.word_id) {
-          await api.put(`/vocab/${result.data.word_id}/set-strangeness`, { strangeness });
+        if (result?.data?.newStrangeness !== undefined) {
+          setSelectionMenu(prev => prev ? {
+            ...prev,
+            currentStrangeness: result.data.newStrangeness,
+          } : null);
+          // 本地更新 confirmedWordIds，避免全量重新加载
+          setConfirmedWordIds(prev => new Set(prev).add(wordId));
+          loadArticle();
+          return;
+        }
+      } else {
+        // OOV 词：先添加到词典，再调整陌生度
+        const addResult = await api.post('/dictionary/auto-add', {
+          word: tokenText,
+          strangeness: selectionMenu.currentStrangeness || 9,
+        });
+        if (addResult?.data?.word_id) {
+          const newWordId = addResult.data.word_id;
+          const result = await api.put(`/vocab/${newWordId}/strangeness`, {
+            direction,
+            current_strangeness: selectionMenu.currentStrangeness || 9,
+          });
+          if (result?.data?.newStrangeness !== undefined) {
+            setSelectionMenu(prev => prev ? {
+              ...prev,
+              wordId: newWordId,
+              currentStrangeness: result.data.newStrangeness,
+            } : null);
+            // 本地更新 confirmedWordIds
+            setConfirmedWordIds(prev => new Set(prev).add(newWordId));
+            loadArticle();
+            return;
+          }
         }
       }
-
-      setSelectionMenu(null);
-      loadArticle();
     } catch (e) {
-      console.error('Failed to set strangeness:', e);
-      setSelectionMenu(null);
+      console.error('Failed to adjust strangeness:', e);
     }
-  }, [selectionMenu, tokens, loadArticle]);
+  }, [selectionMenu, loadArticle]);
 
   if (loading) {
     return (
@@ -251,28 +305,105 @@ export default function Reading() {
           )}
         </div>
 
-        <div className="mt-3 text-xs text-gray-400 dark:text-gray-500">
-          💡 点击单词查看详情 | 拖拽选中文字可标注陌生度
-        </div>
+        {/* 超纲词汇列表：难度等级 > 用户水平的单词 */}
+        {userLevel !== null && tokens.length > 0 && (() => {
+          // 筛选 standard_level > userLevel 的单词，按 word_id 去重
+          const seen = new Map();
+          for (const t of tokens) {
+            if (!t.is_word || !t.word_id) continue;
+            if ((t.standard_level ?? 0) <= userLevel) continue;
+            if (!seen.has(t.word_id)) {
+              seen.set(t.word_id, {
+                word_id: t.word_id,
+                lemma: t.lemma || t.text,
+                text: t.text,
+                standard_level: t.standard_level,
+                strangeness: t.strangeness,
+                pos: t.pos || '',
+                translation: t.translation || '',
+              });
+            }
+          }
+          const hardWords = Array.from(seen.values());
+          if (hardWords.length === 0) return null;
+          // 按 standard_level 降序排列（最难的在前）
+          hardWords.sort((a, b) => (b.standard_level ?? 0) - (a.standard_level ?? 0));
+          // 按陌生度分组
+          const grouped = {};
+          for (const w of hardWords) {
+            const s = w.strangeness;
+            if (!grouped[s]) grouped[s] = [];
+            grouped[s].push(w);
+          }
+          return (
+            <div className="mt-6 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4">
+              <h3 className="text-sm font-semibold mb-3 text-gray-700 dark:text-gray-300">
+                超纲词汇（难度 &gt; L{userLevel}）共 {hardWords.length} 个
+              </h3>
+              <div className="space-y-3">
+                {STRANGENESS_LEVELS.slice().reverse().map(level => {
+                  const words = grouped[level];
+                  if (!words || words.length === 0) return null;
+                  return (
+                    <div key={level}>
+                      <div className={`text-xs font-medium mb-1 ${STRANGENESS_FG[level]}`}>
+                        {STRANGENESS[level].label}（{words.length}）
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {words.map(w => (
+                          <button
+                            key={w.word_id}
+                            onClick={() => {
+                              const token = tokens.find(t => t.word_id === w.word_id);
+                              if (token) {
+                                setSelectedToken(token);
+                                setShowVocabPopup(true);
+                              }
+                            }}
+                            className={`px-2 py-0.5 text-xs rounded ${STRANGENESS_BG[level]} ${STRANGENESS_FG[level]} hover:opacity-80 transition-colors`}
+                            title={w.translation || w.lemma}
+                          >
+                            {w.lemma}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Sidebar */}
       <div className="w-56 flex-shrink-0 space-y-4">
-        <ColorLegend />
+        {/* 阅读说明 */}
+        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3 text-xs text-blue-700 dark:text-blue-300 space-y-1">
+          <p><strong>📖 阅读说明</strong></p>
+          <p>• <strong>点击单词</strong>：查看词典详情、音标、释义，可调整陌生度</p>
+          <p>• <strong>拖拽选中文字</strong>：快速标注陌生度（无需打开详情弹窗）</p>
+          <p>• <strong>难度</strong>：L0-L9，由词频计算（L0=最常用，L9=最生僻）</p>
+          <p>• <strong>陌生度</strong>：掌握程度，分为 精通/熟识/浅知/依稀/陌生，可用 ↓↑ 按钮调整</p>
+        </div>
 
-        {/* 陌生度统计 */}
+        {/* 页面词汇统计 */}
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-3">
           <h4 className="text-sm font-semibold mb-2 text-gray-700 dark:text-gray-300">页面词汇统计</h4>
           <div className="space-y-1.5">
-            {[9, 7, 5, 3, 1].map(level => (
+            {STRANGENESS_LEVELS.map(level => (
               <div key={level} className="flex items-center justify-between text-xs">
                 <div className="flex items-center gap-1.5">
-                  <span className={`w-3 h-3 rounded-full ${STRANGENESS_CONFIG[level].dot}`} />
-                  <span className="text-gray-600 dark:text-gray-400">{STRANGENESS_CONFIG[level].label}</span>
+                  <span className={`inline-block w-6 h-3 rounded ${STRANGENESS_BG[level]}`} />
+                  <span className="text-gray-600 dark:text-gray-400">{STRANGENESS[level].label}</span>
                 </div>
                 <span className="font-medium">{strangenessCounts[level] || 0}</span>
               </div>
             ))}
+          </div>
+          <div className="mt-3 pt-2 border-t border-gray-200 dark:border-gray-600 text-xs text-gray-500 dark:text-gray-400 space-y-0.5">
+            <p><span className="inline-block w-6 h-3 rounded bg-gray-300 dark:bg-gray-600 align-middle mr-1" /> 背景色 = 系统评估</p>
+            <p><span className="inline-block w-6 h-3 rounded bg-amber-400 align-middle mr-1" /> 前景色 = 已确认</p>
           </div>
         </div>
       </div>
@@ -291,35 +422,225 @@ export default function Reading() {
         />
       )}
 
-      {/* 划选陌生度菜单 */}
-      {selectionMenu && (
+      {/* 划选陌生度菜单 - 与 VocabDetailPopup 一致 */}
+      {selectionMenu && !selectionMenu.detail && (
         <div
           data-selection-menu
-          className="fixed z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 p-2 flex gap-1"
+          className="fixed z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 p-3 flex flex-col gap-2 min-w-[260px] max-w-[320px]"
           style={{
-            left: Math.min(selectionMenu.x - 120, window.innerWidth - 260),
-            top: Math.max(selectionMenu.y - 50, 10),
+            left: Math.min(selectionMenu.x - 130, window.innerWidth - 340),
+            top: Math.max(selectionMenu.y - 140, 10),
           }}
         >
-          <span className="text-xs text-gray-500 dark:text-gray-400 mr-1 self-center whitespace-nowrap">
-            设为:
-          </span>
-          {[1, 3, 5, 7, 9].map(level => (
-            <button
-              key={level}
-              onClick={() => handleSelectionStrangeness(level)}
-              className={`px-2 py-1 text-xs rounded transition-colors ${STRANGENESS_CONFIG[level].color} ${STRANGENESS_CONFIG[level].textColor} hover:opacity-80`}
-              title={STRANGENESS_CONFIG[level].label}
-            >
-              {level}
-            </button>
-          ))}
+          <div className="text-sm font-bold border-b border-gray-200 dark:border-gray-700 pb-2">
+            {selectionMenu.lemma || selectionMenu.text}
+          </div>
+          {selectionMenu.currentStrangeness !== null ? (
+            <>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-gray-500 dark:text-gray-400">当前陌生度:</span>
+                <span className={`px-2 py-0.5 text-xs rounded ${sBg(selectionMenu.currentStrangeness) || 'bg-gray-100 dark:bg-gray-700'} ${sFg(selectionMenu.currentStrangeness) || 'text-gray-600 dark:text-gray-300'}`}>
+                  {sLabel(selectionMenu.currentStrangeness) || selectionMenu.currentStrangeness}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => handleSelectionStrangenessDirection('down')}
+                  disabled={selectionMenu.currentStrangeness <= 1}
+                  className="flex-1 px-2 py-2 text-xs bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  降低 ↓
+                </button>
+                <button
+                  onClick={() => setSelectionMenu(null)}
+                  className="flex-1 px-2 py-2 text-xs bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                >
+                  保持
+                </button>
+                <button
+                  onClick={() => handleSelectionStrangenessDirection('up')}
+                  disabled={selectionMenu.currentStrangeness >= 9}
+                  className="flex-1 px-2 py-2 text-xs bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  提高 ↑
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                {selectionMenu.wordId ? '点击设置陌生度' : '新词 - 点击添加到词典并设置陌生度'}
+              </div>
+              {STRANGENESS_LEVELS.map(level => (
+                <button
+                  key={level}
+                  onClick={() => handleSelectionStrangeness(level)}
+                  className={`px-3 py-2 text-xs rounded transition-colors text-left ${STRANGENESS_BG[level]} ${STRANGENESS_FG[level]} hover:opacity-80`}
+                >
+                  {STRANGENESS[level].label}
+                </button>
+              ))}
+            </>
+          )}
           <button
             onClick={() => setSelectionMenu(null)}
-            className="px-2 py-1 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+            className="px-2 py-1 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-center mt-1"
           >
-            ✕
+            ✕ 取消
           </button>
+        </div>
+      )}
+
+      {/* 划选词详情弹窗 - 与 VocabDetailPopup 一致 */}
+      {selectionMenu && selectionMenu.detail && (
+        <div
+          data-selection-menu
+          className="fixed z-50 bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-lg w-full max-h-[80vh] overflow-y-auto"
+          style={{
+            left: '50%',
+            top: '50%',
+            transform: 'translate(-50%, -50%)',
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-bold">{selectionMenu.detail.lemma || selectionMenu.lemma}</h3>
+              <button
+                onClick={() => setSelectionMenu(null)}
+                className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {/* 音标 */}
+              {(selectionMenu.detail.phonetic_us || selectionMenu.detail.phonetic_uk) && (
+                <div className="flex items-center gap-4">
+                  {selectionMenu.detail.phonetic_us && (
+                    <span className="text-sm">🔊 美 [{selectionMenu.detail.phonetic_us}]</span>
+                  )}
+                  {selectionMenu.detail.phonetic_uk && (
+                    <span className="text-sm">🔊 英 [{selectionMenu.detail.phonetic_uk}]</span>
+                  )}
+                </div>
+              )}
+
+              {/* 释义 */}
+              {selectionMenu.detail.senses && selectionMenu.detail.senses.length > 0 ? (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">
+                    释义
+                    {selectionMenu.detail.senses.length > 1 && (
+                      <span className="ml-2 text-xs text-blue-500">(多义词)</span>
+                    )}
+                  </label>
+                  <div className="mt-1 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
+                    {(() => {
+                      const sense = selectionMenu.detail.senses[0];
+                      const defText = sense.definition_en || sense.definitions?.[0]?.definition || '';
+                      return (
+                        <div>
+                          <div className="flex items-center gap-2 mb-1">
+                            {sense.pos && (
+                              <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">
+                                {sense.pos}
+                              </span>
+                            )}
+                            {defText && <p className="text-sm flex-1">{defText}</p>}
+                          </div>
+                          {sense.translation && (
+                            <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{sense.translation}</p>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              ) : selectionMenu.detail.translation ? (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
+                  <p className="mt-1">{selectionMenu.detail.translation}</p>
+                </div>
+              ) : null}
+
+              {/* 难度级别 */}
+              {selectionMenu.detail.standard_level !== null && (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">难度级别</label>
+                  <p className="mt-1">
+                    <span className="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-sm">
+                      L{selectionMenu.detail.standard_level}
+                    </span>
+                    <span className="text-xs text-gray-400 ml-2">
+                      {selectionMenu.detail.standard_level <= 2 ? '基础词汇' : selectionMenu.detail.standard_level <= 5 ? '中等词汇' : selectionMenu.detail.standard_level <= 7 ? '进阶词汇' : '生僻词汇'}
+                    </span>
+                  </p>
+                </div>
+              )}
+
+              {/* 近义词 */}
+              {selectionMenu.detail.synonyms && selectionMenu.detail.synonyms.length > 0 && (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">近义词</label>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {selectionMenu.detail.synonyms.map((s, i) => (
+                      <span key={i} className="px-2 py-0.5 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 text-xs rounded">
+                        {s.lemma}{s.pos ? ` (${s.pos})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 反义词 */}
+              {selectionMenu.detail.antonyms && selectionMenu.detail.antonyms.length > 0 && (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">反义词</label>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {selectionMenu.detail.antonyms.map((a, i) => (
+                      <span key={i} className="px-2 py-0.5 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-xs rounded">
+                        {a.lemma}{a.pos ? ` (${a.pos})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 陌生度操作 - 与 VocabDetailPopup 一致 */}
+              <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="text-sm text-gray-500 dark:text-gray-400">当前陌生度:</span>
+                  <span className={`px-2 py-0.5 text-sm rounded ${sBg(selectionMenu.currentStrangeness) || 'bg-gray-100 dark:bg-gray-700'} ${sFg(selectionMenu.currentStrangeness) || 'text-gray-600 dark:text-gray-300'}`}>
+                    {sLabel(selectionMenu.currentStrangeness) || selectionMenu.currentStrangeness}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleSelectionStrangenessDirection('down')}
+                    disabled={selectionMenu.currentStrangeness <= 1}
+                    className="flex-1 px-3 py-2 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    降低 ↓
+                  </button>
+                  <button
+                    onClick={() => setSelectionMenu(null)}
+                    className="flex-1 px-3 py-2 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                  >
+                    保持
+                  </button>
+                  <button
+                    onClick={() => handleSelectionStrangenessDirection('up')}
+                    disabled={selectionMenu.currentStrangeness >= 9}
+                    className="flex-1 px-3 py-2 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    提高 ↑
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

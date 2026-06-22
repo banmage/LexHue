@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
+import { STRANGENESS } from '../constants/strangeness';
 
 export default function VocabManager() {
   const [vocab, setVocab] = useState([]);
@@ -61,8 +62,7 @@ export default function VocabManager() {
   };
 
   const getStrangenessLabel = (level) => {
-    const labels = { 1: '已掌握', 3: '基本认识', 5: '有些陌生', 7: '比较陌生', 9: '完全不认识' };
-    return labels[level] || level;
+    return STRANGENESS[level]?.label || level;
   };
 
   const getStrangenessColor = (level) => {

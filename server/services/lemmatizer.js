@@ -15,14 +15,13 @@ let _lemmaMap = null;
 
 function getLemmaMap() {
   if (!_lemmaMap) {
-    const fs = require('fs');
-    const path = require('path');
-    const seedDir = path.join(__dirname, '..', 'database', 'seed');
-    const data = JSON.parse(fs.readFileSync(path.join(seedDir, 'lemma_map.json'), 'utf-8'));
+    const db = getUserDbWithAttach();
+    const rows = db.prepare('SELECT inflected_form, lemma FROM lemma_map').all();
     _lemmaMap = new Map();
-    for (const entry of data) {
-      _lemmaMap.set(entry.inflected_form.toLowerCase(), entry.lemma);
+    for (const row of rows) {
+      _lemmaMap.set(row.inflected_form.toLowerCase(), row.lemma);
     }
+    console.log(`[LEMMA] Loaded ${_lemmaMap.size} lemma mappings from database`);
   }
   return _lemmaMap;
 }
@@ -33,7 +32,7 @@ function getLemmaMap() {
 function lookupInDict(lemma) {
   const db = getUserDbWithAttach();
   return db.prepare(
-    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
+    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
   ).get(lemma) || null;
 }
 
@@ -195,7 +194,6 @@ function findLemma(word) {
   const lower = word.toLowerCase();
 
   // Step 0: Clean possessive forms before any processing
-  // neighbor's → neighbor, friend's → friend, friends' → friends
   let cleaned = lower;
   if (cleaned.endsWith("'s")) {
     cleaned = cleaned.slice(0, -2);
@@ -207,23 +205,35 @@ function findLemma(word) {
 
   const lemmaMap = getLemmaMap();
 
-  // Step 1: Check lemma_map (irregular forms) - use cleaned word
+  // Step 1: Check dictionary directly first
+  const directEntry = lookupInDict(cleaned);
+  if (directEntry) {
+    // If the word itself is in dictionary with a good level (<=5), use it directly
+    // This avoids over-lemmatizing common words like "data" -> "datum"
+    if (directEntry.standard_level <= 5) {
+      return { lemma: cleaned, dictEntry: directEntry, method: 'direct' };
+    }
+  }
+
+  // Step 2: Check lemma_map (irregular forms)
   const mapKey = lemmaMap.has(cleaned) ? cleaned : (lemmaMap.has(lower) ? lower : null);
   if (mapKey) {
     const lemma = lemmaMap.get(mapKey);
     const dictEntry = lookupInDict(lemma);
     if (dictEntry) {
-      return { lemma, dictEntry, method: 'lemma_map' };
+      // Only use lemma_map result if it gives a better (lower) level
+      if (!directEntry || dictEntry.standard_level < directEntry.standard_level) {
+        return { lemma, dictEntry, method: 'lemma_map' };
+      }
     }
   }
 
-  // Step 2: Check dictionary directly (cleaned word might already be a lemma)
-  const directEntry = lookupInDict(cleaned);
+  // Step 3: If direct entry exists (even with higher level), use it
   if (directEntry) {
     return { lemma: cleaned, dictEntry: directEntry, method: 'direct' };
   }
 
-  // Step 2b: Also try original lower (in case it was cleaned incorrectly)
+  // Step 4: Also try original lower (in case it was cleaned incorrectly)
   if (cleaned !== lower) {
     const lowerDirectEntry = lookupInDict(lower);
     if (lowerDirectEntry) {
@@ -231,31 +241,18 @@ function findLemma(word) {
     }
   }
 
-  // Step 3: Rule-based suffix stripping
+  // Step 5: Rule-based suffix stripping
   const candidates = ruleBasedStrip(cleaned);
   for (const candidate of candidates) {
     const dictEntry = lookupInDict(candidate);
     if (dictEntry) {
-      // Auto-register: save the inflected form → lemma mapping for future lookups
-      try {
-        const { addLemmaMapping } = require('./lemmaHelper');
-        addLemmaMapping(cleaned, candidate);
-        if (lower !== cleaned) addLemmaMapping(lower, candidate);
-      } catch (e) { /* non-critical */ }
       return { lemma: candidate, dictEntry, method: 'rule' };
     }
   }
 
-  // Step 3b: If no candidate found in dict, return the first candidate
-  // with dictEntry=null (useful for auto-add to use the derived lemma)
+  // Step 6: If no candidate found, return the first candidate with dictEntry=null
   if (candidates.length > 0) {
     return { lemma: candidates[0], dictEntry: null, method: 'rule_nodict' };
-  }
-
-  // Step 4: Try the word itself as lemma (might be in dict with different casing)
-  const selfEntry = lookupInDict(lower);
-  if (selfEntry) {
-    return { lemma: lower, dictEntry: selfEntry, method: 'self' };
   }
 
   return null;
@@ -275,10 +272,13 @@ function addWordToDict({ lemma, pos = null, translation = null, definition_en = 
   }
 
   const sensesStr = senses ? JSON.stringify(senses) : null;
+  const sw = id.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  // New user-added words get a high sort_order so they appear at the end
+  const sortOrder = 999999;
 
   db.prepare(
-    'INSERT INTO dict.dictionary (word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, lemma, pos, translation, definition_en, null, null, 0, standard_level, '[]', '[]', sensesStr);
+    'INSERT INTO dict.dictionary (word_id, lemma, pos, sw, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, sort_order, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, lemma, pos, sw, translation, definition_en, null, null, 0, standard_level, sortOrder, '[]', '[]', sensesStr);
 
   return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
 }

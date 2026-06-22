@@ -19,11 +19,18 @@ const { adjustStrangeness } = require('../services/strangeness');
 // POST /api/articles - Import article
 router.post('/', (req, res, next) => {
   try {
-    const { title, content, tags } = req.body;
-    if (!title || !content) {
-      const err = new Error('title and content are required');
+    let { title, content, tags } = req.body;
+    if (!content) {
+      const err = new Error('content is required');
       err.type = 'validation';
       throw err;
+    }
+
+    // Auto-generate title from first line of content
+    if (!title || !title.trim()) {
+      const firstLine = content.split(/\n/).map(l => l.trim()).find(l => l.length > 0) || '';
+      title = firstLine.length > 60 ? firstLine.substring(0, 60) + '...' : firstLine;
+      if (!title) title = 'Untitled';
     }
 
     const db = getUserDbWithAttach();
@@ -120,8 +127,31 @@ router.get('/:id', (req, res, next) => {
       throw err;
     }
 
-    // Re-parse with current config for up-to-date strangeness
-    const tokens = parseWithStrangeness(article.content);
+    // Compute content hash
+    const crypto = require('crypto');
+    const contentHash = crypto.createHash('md5').update(article.content).digest('hex');
+
+    // Check if content changed — if so, invalidate cache
+    let tokens;
+    if (article.content_hash === contentHash) {
+      // Content unchanged, try cache
+      const cached = db.prepare('SELECT tokens_json FROM article_token_cache WHERE content_hash = ?').get(contentHash);
+      if (cached) {
+        tokens = JSON.parse(cached.tokens_json);
+      }
+    }
+
+    if (!tokens) {
+      // Cache miss or content changed — re-tokenize
+      tokens = parseWithStrangeness(article.content);
+      const tokensJson = JSON.stringify(tokens);
+      const now = new Date().toISOString();
+      // Upsert cache
+      db.prepare('INSERT OR REPLACE INTO article_token_cache (content_hash, tokens_json, created_at) VALUES (?, ?, ?)')
+        .run(contentHash, tokensJson, now);
+      // Update content_hash on article
+      db.prepare('UPDATE articles SET content_hash = ? WHERE article_id = ?').run(contentHash, req.params.id);
+    }
 
     // Get annotations for this article
     const annotations = db.prepare(

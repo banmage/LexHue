@@ -9,7 +9,7 @@ const { getUserDbWithAttach } = require('../database/connection');
 const WORD_REGEX = /\b[a-zA-Z]+(?:[-'][a-zA-Z]+)*\b/g;
 
 // In-memory caches with TTL
-const CACHE_TTL = 60 * 1000; // 1 minute
+const CACHE_TTL = 10 * 60 * 1000; // 10 minutes — dictionary data rarely changes
 let _abbreviationsCache = null;
 let _abbreviationsCacheTime = 0;
 let _lemmaMapCache = null;
@@ -115,7 +115,7 @@ function loadPhrases() {
 function lookupWord(lemma) {
   const db = getUserDbWithAttach();
   return db.prepare(
-    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, coca_rank, bnc_rank, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
+    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
   ).get(lemma) || null;
 }
 

@@ -6,6 +6,8 @@
 const { getUserDbWithAttach } = require('../database/connection');
 const fs = require('fs');
 const path = require('path');
+const { parseWithStrangeness } = require('./textParser');
+const { batchCalcStrangeness } = require('./strangeness');
 
 // Load level test texts from seed data
 let levelTexts = null;
@@ -35,6 +37,27 @@ function getLevelTexts() {
 
 const sessions = new Map();
 
+/**
+ * Tokenize content using a specific user level for strangeness calculation.
+ * Returns tokens array with strangeness data.
+ */
+function tokenizeWithLevel(content, level) {
+  const db = getUserDbWithAttach();
+  // Temporarily override user_level in config
+  const original = db.prepare("SELECT value FROM config WHERE key = 'user_level'").get();
+  db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('user_level', ?)").run(String(level));
+  try {
+    return parseWithStrangeness(content);
+  } finally {
+    // Restore original value
+    if (original) {
+      db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('user_level', ?)").run(original.value);
+    } else {
+      db.prepare("DELETE FROM config WHERE key = 'user_level'").run();
+    }
+  }
+}
+
 function generateSessionId() {
   return 'lt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 }
@@ -50,6 +73,8 @@ function startTest() {
   // Start at level 4
   const startLevel = 4;
   const textObj = texts.find(t => t.level === startLevel);
+
+  const tokens = textObj ? tokenizeWithLevel(textObj.content, startLevel) : null;
 
   const session = {
     sessionId,
@@ -67,7 +92,7 @@ function startTest() {
   return {
     sessionId,
     level: startLevel,
-    text: textObj ? { text_id: textObj.text_id, title: textObj.title, content: textObj.content } : null,
+    text: textObj ? { text_id: textObj.text_id, title: textObj.title, content: textObj.content, tokens } : null,
   };
 }
 
@@ -174,13 +199,14 @@ function submitFeedback(sessionId, level, feedback) {
   // Get next text
   const texts = getLevelTexts();
   const textObj = texts.find(t => t.level === session.currentLevel);
+  const tokens = textObj ? tokenizeWithLevel(textObj.content, session.currentLevel) : null;
 
   return {
     completed: false,
     cancelled: false,
     finalLevel: null,
     nextLevel: session.currentLevel,
-    text: textObj ? { text_id: textObj.text_id, title: textObj.title, content: textObj.content } : null,
+    text: textObj ? { text_id: textObj.text_id, title: textObj.title, content: textObj.content, tokens } : null,
     asked: session.asked,
   };
 }

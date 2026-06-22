@@ -4,17 +4,23 @@ import api from '../api';
 
 export default function ArticleDetail() {
   const navigate = useNavigate();
-  const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [tags, setTags] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
 
+  // Auto-extract title from first line of content
+  const extractTitle = (text) => {
+    if (!text) return '';
+    const firstLine = text.split(/\n/).map(l => l.trim()).find(l => l.length > 0) || '';
+    return firstLine.length > 60 ? firstLine.substring(0, 60) + '...' : firstLine;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim() || !content.trim()) {
-      setError('标题和内容不能为空');
+    if (!content.trim()) {
+      setError('文章内容不能为空');
       return;
     }
 
@@ -22,9 +28,10 @@ export default function ArticleDetail() {
     setError(null);
 
     try {
-      const data = await api.post('/articles', { title: title.trim(), content: content.trim() });
+      const title = extractTitle(content);
+      const data = await api.post('/articles', { title, content: content.trim() });
       const article = data?.data || data;
-      setResult(article);
+      setResult({ ...article, title });
 
       // Navigate to reading page after short delay
       setTimeout(() => {
@@ -43,7 +50,7 @@ export default function ArticleDetail() {
         <div className="text-5xl mb-4">✅</div>
         <h1 className="text-2xl font-bold mb-2">文章导入成功！</h1>
         <p className="text-gray-600 dark:text-gray-400 mb-2">
-          《{result.title || title}》
+          《{result.title}》
         </p>
         <p className="text-sm text-gray-500 dark:text-gray-400">
           发现 {result.newWordCount || 0} 个生词，正在跳转到阅读页面...
@@ -64,25 +71,19 @@ export default function ArticleDetail() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium mb-1">文章标题</label>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="输入文章标题"
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
-          />
-        </div>
-
-        <div>
           <label className="block text-sm font-medium mb-1">文章内容</label>
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="粘贴英文文章内容..."
-            rows={16}
+            placeholder="粘贴英文文章内容...&#10;&#10;第一行将自动作为文章标题"
+            rows={18}
             className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none font-mono text-sm"
           />
+          {content.trim() && (
+            <p className="text-xs text-gray-400 mt-1">
+              标题预览：{extractTitle(content)}
+            </p>
+          )}
         </div>
 
         <div>

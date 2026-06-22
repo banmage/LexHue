@@ -7,5 +7,5 @@ module.exports = {
   dictionaryDbPath: path.join(__dirname, 'data', 'dictionary.db'),
   userdataDbPath: path.join(__dirname, 'data', 'userdata.db'),
   audioDir: path.join(__dirname, 'data', 'audio'),
-  latestSchema: 4,
+  latestSchema: 6,
 };

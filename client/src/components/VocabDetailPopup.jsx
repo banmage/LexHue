@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Howl } from 'howler';
 import api from '../api';
 
+import { STRANGENESS, STRANGENESS_LEVELS } from '../constants/strangeness';
+
 export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStrangenessChange }) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -516,24 +518,13 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                 </div>
               )}
 
-              {/* COCA 排名 */}
-              {detail.coca_rank > 0 && (
-                <div>
-                  <label className="text-sm text-gray-500 dark:text-gray-400">COCA 词频排名</label>
-                  <p className="mt-1 text-sm">
-                    第 <strong className="text-blue-600 dark:text-blue-400">{detail.coca_rank.toLocaleString()}</strong> 位
-                    <span className="text-xs text-gray-400 ml-2">(共 60,000 词)</span>
-                  </p>
-                </div>
-              )}
-
               {/* 难度级别 */}
               {detail.standard_level !== null && detail.standard_level !== undefined && (
                 <div>
                   <label className="text-sm text-gray-500 dark:text-gray-400">难度级别</label>
                   <p className="mt-1">
                     <span className="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-sm">
-                      Level {detail.standard_level}
+                      L{detail.standard_level}
                     </span>
                     <span className="text-xs text-gray-400 ml-2">
                       {detail.standard_level <= 2 ? '基础词汇' : detail.standard_level <= 5 ? '中等词汇' : detail.standard_level <= 7 ? '进阶词汇' : '生僻词汇'}
@@ -566,36 +557,78 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                 </div>
               )}
 
-              {/* 陌生度操作 */}
-              {currentStrangeness !== null && (
-                <div className="flex items-center gap-3 pt-2 border-t border-gray-200 dark:border-gray-700">
-                  <span className="text-sm text-gray-500 dark:text-gray-400">
-                    当前陌生度: <strong>{currentStrangeness}</strong>
-                  </span>
-                  <div className="flex gap-2 ml-auto">
-                    <button
-                      onClick={() => handleStrangenessChange('down')}
-                      disabled={currentStrangeness <= 1}
-                      className="px-3 py-1 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                      降低陌生度 ↓
-                    </button>
-                    <button
-                      onClick={() => handleStrangenessChange('keep')}
-                      className="px-3 py-1 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
-                    >
-                      保持不变
-                    </button>
-                    <button
-                      onClick={() => handleStrangenessChange('up')}
-                      disabled={currentStrangeness >= 9}
-                      className="px-3 py-1 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                      提高陌生度 ↑
-                    </button>
+              {/* 近义词 */}
+              {detail.synonyms && detail.synonyms.length > 0 && (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">近义词</label>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {detail.synonyms.map((s, i) => (
+                      <span key={i} className="px-2 py-0.5 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 text-xs rounded">
+                        {s.lemma}{s.pos ? ` (${s.pos})` : ''}
+                      </span>
+                    ))}
                   </div>
                 </div>
               )}
+
+              {/* 反义词 */}
+              {detail.antonyms && detail.antonyms.length > 0 && (
+                <div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">反义词</label>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {detail.antonyms.map((a, i) => (
+                      <span key={i} className="px-2 py-0.5 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-xs rounded">
+                        {a.lemma}{a.pos ? ` (${a.pos})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 陌生度操作 */}
+              {currentStrangeness !== null && (() => {
+                const colors = {
+                  gray: 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300',
+                  cyan: 'bg-cyan-100 dark:bg-cyan-900 text-cyan-700 dark:text-cyan-300',
+                  amber: 'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300',
+                  violet: 'bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300',
+                  rose: 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300',
+                };
+                const cfg = STRANGENESS[currentStrangeness];
+                const colorClass = colors[cfg?.color] || colors.gray;
+                return (
+                  <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className="text-sm text-gray-500 dark:text-gray-400">当前陌生度:</span>
+                      <span className={`px-2 py-0.5 text-sm rounded ${colorClass}`}>
+                        {cfg?.label || currentStrangeness}
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handleStrangenessChange('down')}
+                        disabled={currentStrangeness <= 1}
+                        className="flex-1 px-3 py-2 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      >
+                        降低 ↓
+                      </button>
+                      <button
+                        onClick={() => handleStrangenessChange('keep')}
+                        className="flex-1 px-3 py-2 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                      >
+                        保持
+                      </button>
+                      <button
+                        onClick={() => handleStrangenessChange('up')}
+                        disabled={currentStrangeness >= 9}
+                        className="flex-1 px-3 py-2 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      >
+                        提高 ↑
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

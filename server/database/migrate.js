@@ -64,6 +64,49 @@ const MIGRATIONS = [
         console.log('[MIGRATE] Added v4 columns and remapped standard_level');
       } catch (e) { console.log('[MIGRATE] v4 error:', e.message); }
     }
+  },
+  {
+    version: 5,
+    description: 'Add word_relation table for synonyms/antonyms',
+    up: (db) => {
+      try {
+        const config = require('../config');
+        try { db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`); } catch (e) { /* attached */ }
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS dict.word_relation (
+            word_id TEXT NOT NULL,
+            relation_type TEXT NOT NULL,
+            target_word_id TEXT NOT NULL,
+            target_lemma TEXT,
+            source TEXT DEFAULT 'manual',
+            PRIMARY KEY (word_id, relation_type, target_word_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_word_rel_target ON dict.word_relation(target_word_id);
+        `);
+        console.log('[MIGRATE] Added word_relation table (v5)');
+      } catch (e) { console.log('[MIGRATE] v5 error:', e.message); }
+    }
+  },
+  {
+    version: 6,
+    description: 'Add sw, sort_order, source columns; remove coca_rank, bnc_rank',
+    up: (db) => {
+      try {
+        const config = require('../config');
+        try { db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`); } catch (e) { /* attached */ }
+        const cols = db.prepare('PRAGMA dict.table_info(dictionary)').all().map(c => c.name);
+        if (!cols.includes('sw')) db.exec('ALTER TABLE dict.dictionary ADD COLUMN sw TEXT');
+        if (!cols.includes('sort_order')) db.exec('ALTER TABLE dict.dictionary ADD COLUMN sort_order INTEGER DEFAULT 0');
+        if (!cols.includes('source')) db.exec('ALTER TABLE dict.dictionary ADD COLUMN source TEXT');
+        // 删除旧索引
+        try { db.exec('DROP INDEX IF EXISTS idx_dict_coca'); } catch (e) {}
+        try { db.exec('DROP INDEX IF EXISTS idx_dict_bnc'); } catch (e) {}
+        // 创建新索引
+        db.exec('CREATE INDEX IF NOT EXISTS idx_dict_sort ON dict.dictionary(sort_order)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_dict_sw ON dict.dictionary(sw)');
+        console.log('[MIGRATE] Added v6 columns (sw, sort_order, source)');
+      } catch (e) { console.log('[MIGRATE] v6 error:', e.message); }
+    }
   }
 ];
 

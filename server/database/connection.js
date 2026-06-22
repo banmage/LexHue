@@ -21,24 +21,25 @@ function initDictionaryDb() {
         word_id TEXT PRIMARY KEY,
         lemma TEXT NOT NULL,
         pos TEXT,
+        sw TEXT,
         translation TEXT,
         definition_en TEXT,
         phonetic_us TEXT,
         phonetic_uk TEXT,
         static_frequency INTEGER DEFAULT 0,
         standard_level INTEGER NOT NULL CHECK(standard_level BETWEEN 0 AND 9),
+        sort_order INTEGER DEFAULT 0,
         collocations TEXT DEFAULT '[]',
         example_sentences TEXT DEFAULT '[]',
         senses TEXT,
         exchange TEXT,
         extra TEXT,
-        coca_rank INTEGER DEFAULT 0,
-        bnc_rank INTEGER DEFAULT 0
+        source TEXT
       );
       CREATE INDEX idx_dict_lemma ON dictionary(lemma);
       CREATE INDEX idx_dict_level ON dictionary(standard_level);
-      CREATE INDEX idx_dict_coca ON dictionary(coca_rank);
-      CREATE INDEX idx_dict_bnc ON dictionary(bnc_rank);
+      CREATE INDEX idx_dict_sort ON dictionary(sort_order);
+      CREATE INDEX idx_dict_sw ON dictionary(sw);
 
       CREATE TABLE lemma_map (
         inflected_form TEXT PRIMARY KEY,
@@ -61,6 +62,16 @@ function initDictionaryDb() {
         standard_level INTEGER
       );
       CREATE INDEX idx_phrases_text ON phrases(phrase_text);
+
+      CREATE TABLE IF NOT EXISTS word_relation (
+        word_id TEXT NOT NULL,
+        relation_type TEXT NOT NULL,
+        target_word_id TEXT NOT NULL,
+        target_lemma TEXT,
+        source TEXT DEFAULT 'manual',
+        PRIMARY KEY (word_id, relation_type, target_word_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_word_rel_target ON word_relation(target_word_id);
     `);
     seedDictionary(db);
   }
@@ -74,11 +85,12 @@ function seedDictionary(db) {
   // Seed dictionary entries
   const dictData = JSON.parse(fs.readFileSync(path.join(seedDir, 'dictionary.json'), 'utf-8'));
   const stmt = db.prepare(
-    'INSERT OR REPLACE INTO dictionary (word_id, lemma, pos, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses, exchange, extra, coca_rank, bnc_rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT OR REPLACE INTO dictionary (word_id, lemma, pos, sw, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses, exchange, extra, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const insertMany = db.transaction((entries) => {
     for (const e of entries) {
-      stmt.run(e.word_id, e.lemma, e.pos, e.translation, e.phonetic_us, e.phonetic_uk, e.static_frequency || 0, e.standard_level, e.collocations || '[]', e.example_sentences || '[]', e.senses || null, null, null, 0, 0);
+      const sw = e.word_id ? e.word_id.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
+      stmt.run(e.word_id, e.lemma, e.pos, sw, e.translation, e.phonetic_us, e.phonetic_uk, e.static_frequency || 0, e.standard_level, e.collocations || '[]', e.example_sentences || '[]', e.senses || null, null, null, 'seed');
     }
   });
   insertMany(dictData);
@@ -148,6 +160,7 @@ function initUserDb() {
       article_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       content TEXT NOT NULL,
+      content_hash TEXT,
       tags TEXT,
       new_word_count INTEGER DEFAULT 0,
       first_study_time TEXT,
@@ -159,6 +172,12 @@ function initUserDb() {
       global_avg_rating REAL,
       difficulty_score REAL,
       media_links TEXT
+    );
+    -- Tokenized content cache: keyed by content hash
+    CREATE TABLE IF NOT EXISTS article_token_cache (
+      content_hash TEXT PRIMARY KEY,
+      tokens_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS article_tags (
       tag_id TEXT PRIMARY KEY,
