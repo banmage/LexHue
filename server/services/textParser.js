@@ -115,7 +115,7 @@ function loadPhrases() {
 function lookupWord(lemma) {
   const db = getUserDbWithAttach();
   return db.prepare(
-    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
+    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, standard_level, collocations, example_sentences FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
   ).get(lemma) || null;
 }
 
@@ -234,6 +234,16 @@ function lemmatize(tokens) {
     if (!token.is_word) continue;
 
     const lower = token.text.toLowerCase();
+
+    // 1-2 字母的词直接设为最低等级，跳过查询
+    if (lower.length <= 2) {
+      token.lemma = lower;
+      token.word_id = lower;
+      token.standard_level = 0;
+      token.is_oov = false;
+      continue;
+    }
+
     let lemma = lower;
     let dictEntry = null;
 
@@ -268,14 +278,6 @@ function lemmatize(tokens) {
       token.phonetic_uk = dictEntry.phonetic_uk;
       token.collocations = dictEntry.collocations;
       token.example_sentences = dictEntry.example_sentences;
-      // Parse senses from JSON if available
-      if (dictEntry.senses) {
-        try {
-          token.senses = typeof dictEntry.senses === 'string' ? JSON.parse(dictEntry.senses) : dictEntry.senses;
-        } catch (e) { token.senses = null; }
-      } else {
-        token.senses = null;
-      }
       token.is_oov = false;
     } else {
       token.word_id = null;
@@ -288,41 +290,8 @@ function lemmatize(tokens) {
 }
 
 /**
- * Step 3.5: Sense disambiguation for polysemous words.
- * For words with multiple senses, rank them by context and select the best match.
- * Sets token.best_sense and token.ranked_senses.
+ * Step 3.5: (removed - senses disambiguation no longer needed)
  */
-function disambiguateSenses(tokens) {
-  const { getBestSense } = require('./senseDisambiguation');
-
-  const wordTokens = tokens.filter(t => t.is_word);
-
-  for (let i = 0; i < wordTokens.length; i++) {
-    const token = wordTokens[i];
-    if (!token.senses || token.senses.length <= 1) continue;
-
-    // Convert senses to format expected by senseDisambiguation
-    // Our format: { pos, translation, definition_en, frequency, inflections }
-    // Expected: { pos, definitions: [{ definition, example }] }
-    const adaptedSenses = token.senses.map(s => ({
-      pos: s.pos,
-      definitions: s.definition_en ? [{ definition: s.definition_en }] : [],
-      translation: s.translation,
-    }));
-
-    const adaptedToken = { ...token, senses: adaptedSenses };
-    const bestSense = getBestSense(adaptedToken, tokens, tokens.indexOf(token));
-    if (bestSense) {
-      // Map back to our format
-      const origSense = token.senses.find(s => s.definition_en === bestSense.definitions?.[0]?.definition);
-      token.best_sense = origSense || bestSense;
-      if (bestSense.pos) token.pos = bestSense.pos;
-    }
-    token.ranked_senses = token.senses;
-  }
-
-  return tokens;
-}
 
 /**
  * Step 4: Phrase matching.
@@ -474,9 +443,6 @@ function parse(text) {
 
   // Step 3: Lemmatize
   tokens = lemmatize(tokens);
-
-  // Step 3.5: Sense disambiguation for polysemous words
-  tokens = disambiguateSenses(tokens);
 
   // Step 4: Match phrases
   tokens = matchPhrases(tokens);

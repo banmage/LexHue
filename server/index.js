@@ -12,6 +12,55 @@ initDictionaryDb();
 initUserDb();
 migrate();
 
+// Precompute level test data
+const { parse } = require('./services/textParser');
+const { batchCalcStrangenessWithLevel } = require('./services/strangeness');
+const levelTextRaw = JSON.parse(fs.readFileSync(path.join(__dirname, 'database', 'seed', 'level_texts.json'), 'utf-8'));
+const precomputedPath = path.join(__dirname, 'database', 'seed', 'level_texts_precomputed.json');
+
+try {
+  fs.accessSync(precomputedPath);
+  console.log('[INIT] Level test precomputed data already exists');
+} catch {
+  console.log('[INIT] Precomputing level test data...');
+  const startTime = Date.now();
+  const result = levelTextRaw.map(t => {
+    const tokens = parse(t.content);
+    const wordTokens = tokens.filter(tk => tk.is_word);
+    const items = wordTokens.map(tk => ({
+      word_id: tk.word_id || null,
+      standard_level: tk.standard_level ?? null,
+      is_phrase: !!tk.is_phrase_member,
+    }));
+    const levels = {};
+    for (let lv = 1; lv <= 10; lv++) {
+      const results = batchCalcStrangenessWithLevel(items, lv);
+      levels[lv] = results.map(r => r.strangeness);
+    }
+    return {
+      level: t.level,
+      text_id: t.text_id,
+      title: t.title,
+      content: t.content,
+      tokens: tokens.map(tk => ({
+        text: tk.text,
+        is_word: tk.is_word,
+        word_id: tk.word_id,
+        lemma: tk.lemma,
+        standard_level: tk.standard_level,
+        start_char: tk.start_char,
+        end_char: tk.end_char,
+        is_phrase_member: tk.is_phrase_member,
+        phrase_id: tk.phrase_id,
+        phrase_text: tk.phrase_text,
+      })),
+      levels,
+    };
+  });
+  fs.writeFileSync(precomputedPath, JSON.stringify(result, null, 2));
+  console.log(`[INIT] Level test precomputed data saved (${((Date.now() - startTime) / 1000).toFixed(1)}s)`);
+}
+
 const app = express();
 
 // Middleware

@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import api from '../api';
 import ConfirmDialog from '../components/ConfirmDialog';
 
 export default function DictionaryManager() {
+  const location = useLocation();
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -17,26 +19,65 @@ export default function DictionaryManager() {
   const [sort, setSort] = useState('freq');
   const limit = 30;
 
+  // Debounce search input (300ms)
+  const debounceTimer = useRef(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    debounceTimer.current = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1); // reset to first page on new search
+    }, 300);
+    return () => { if (debounceTimer.current) clearTimeout(debounceTimer.current); };
+  }, [search]);
+
+  // Page cache: key = `${debouncedSearch}|${levelFilter}|${sort}|${page}`
+  const pageCache = useRef(new Map());
+
   const loadData = useCallback(async () => {
+    const cacheKey = `${debouncedSearch}|${levelFilter}|${sort}|${page}`;
+    const cached = pageCache.current.get(cacheKey);
+    if (cached) {
+      setItems(cached.items);
+      setTotal(cached.total);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       let url = `/dictionary/search?page=${page}&limit=${limit}&sort=${sort}`;
-      if (search) url += `&q=${encodeURIComponent(search)}`;
+      if (debouncedSearch) url += `&q=${encodeURIComponent(debouncedSearch)}`;
       if (levelFilter) url += `&level=${levelFilter}`;
       const data = await api.get(url);
       const result = data?.data || data || { items: [], total: 0 };
-      setItems(result.items || []);
-      setTotal(result.total || 0);
+      const items = result.items || [];
+      const total = result.total || 0;
+      // Cache up to 20 pages
+      if (pageCache.current.size >= 20) {
+        const firstKey = pageCache.current.keys().next().value;
+        pageCache.current.delete(firstKey);
+      }
+      pageCache.current.set(cacheKey, { items, total });
+      setItems(items);
+      setTotal(total);
     } catch (e) {
       setError(e.message);
     } finally {
       setLoading(false);
     }
-  }, [page, search, levelFilter, sort]);
+  }, [page, debouncedSearch, levelFilter, sort]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // 当路由路径变化时（如点击左侧菜单），重置编辑状态
+  useEffect(() => {
+    setEditing(null);
+    setForm({});
+  }, [location.pathname]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -45,16 +86,34 @@ export default function DictionaryManager() {
 
   const startCreate = () => {
     setEditing('new');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     setForm({
-      lemma: '', pos: '', translation: '',
+      lemma: '', pos: '', translation: '', definition_en: '',
       phonetic_us: '', phonetic_uk: '',
-      standard_level: 5, collocations: '', example_sentences: ''
+      standard_level: 5, collocations: '', example_sentences: '',
+      sort_order: 0
     });
   };
 
-  const startEdit = (item) => {
+  const startEdit = async (item) => {
     setEditing(item.word_id);
-    setForm({ ...item });
+    // 滚动到页面顶部，确保编辑表单可见
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // Fetch full detail from GET endpoint (search only returns subset of fields)
+    try {
+      const data = await api.get(`/dictionary/${item.word_id}`);
+      const detail = data?.data || data || item;
+      // Convert JSON object fields to strings for form editing
+      for (const jsonField of ['collocations', 'example_sentences']) {
+        if (detail[jsonField] && typeof detail[jsonField] === 'object') {
+          detail[jsonField] = JSON.stringify(detail[jsonField]);
+        }
+      }
+      setForm({ ...detail });
+    } catch (e) {
+      // Fallback to item from search results
+      setForm({ ...item });
+    }
   };
 
   const cancelEdit = () => {
@@ -74,19 +133,26 @@ export default function DictionaryManager() {
     setSaving(true);
     setError(null);
     try {
+      // Build payload, ensuring JSON fields are strings
+      const payload = {
+        ...form,
+        standard_level: parseInt(form.standard_level, 10) || 5,
+        sort_order: form.sort_order ? parseInt(form.sort_order, 10) : 0,
+      };
+      // Ensure JSON string fields are stringified if they're objects
+      for (const jsonField of ['collocations', 'example_sentences']) {
+        if (payload[jsonField] && typeof payload[jsonField] === 'object') {
+          payload[jsonField] = JSON.stringify(payload[jsonField]);
+        }
+      }
       if (editing === 'new') {
-        await api.post('/dictionary', {
-          ...form,
-          standard_level: parseInt(form.standard_level, 10) || 5,
-        });
+        await api.post('/dictionary', payload);
       } else {
-        await api.put(`/dictionary/${editing}`, {
-          ...form,
-          standard_level: parseInt(form.standard_level, 10) || 5,
-        });
+        await api.put(`/dictionary/${editing}`, payload);
       }
       setEditing(null);
       setForm({});
+      pageCache.current.clear();
       loadData();
     } catch (e) {
       setError(e.message);
@@ -99,6 +165,7 @@ export default function DictionaryManager() {
     try {
       await api.delete(`/dictionary/${wordId}`);
       setDeleteConfirm(null);
+      pageCache.current.clear();
       loadData();
     } catch (e) {
       setError(e.message);
@@ -263,11 +330,29 @@ export default function DictionaryManager() {
               />
             </div>
             <div className="col-span-2">
+              <label className="block text-sm font-medium mb-1">英文释义 (definition_en)</label>
+              <textarea
+                value={form.definition_en || ''}
+                onChange={(e) => handleFormChange('definition_en', e.target.value)}
+                rows={2}
+                className="w-full px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700"
+              />
+            </div>
+            <div className="col-span-2">
               <label className="block text-sm font-medium mb-1">例句 (逗号分隔)</label>
               <textarea
                 value={form.example_sentences || ''}
                 onChange={(e) => handleFormChange('example_sentences', e.target.value)}
                 rows={2}
+                className="w-full px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">排序权重 (sort_order)</label>
+              <input
+                type="number"
+                value={form.sort_order || ''}
+                onChange={(e) => handleFormChange('sort_order', e.target.value)}
                 className="w-full px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700"
               />
             </div>

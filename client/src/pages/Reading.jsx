@@ -52,6 +52,48 @@ export default function Reading() {
       setArticle(result);
       setTokens(result.tokenized || []);
       setAnnotations(result.annotations || []);
+
+      // 异步批量计算陌生度
+      const wordTokens = (result.tokenized || []).filter(t => t.is_word);
+      if (wordTokens.length > 0) {
+        // 去重：同一个 word_id 只请求一次
+        const uniqueWords = new Map();
+        wordTokens.forEach(t => {
+          const key = t.word_id || t.lemma;
+          if (!uniqueWords.has(key)) {
+            uniqueWords.set(key, { word_id: t.word_id, lemma: t.lemma, standard_level: t.standard_level });
+          }
+        });
+        const words = Array.from(uniqueWords.values());
+
+        // 分批请求，每批 500 个词
+        const batchSize = 500;
+        const strangenessMap = new Map(); // word_id -> strangeness
+        for (let i = 0; i < words.length; i += batchSize) {
+          const batch = words.slice(i, i + batchSize);
+          try {
+            const res = await api.post(`/articles/${articleId}/calculate-strangeness`, { words: batch });
+            const results = res?.data || [];
+            results.forEach((r, idx) => {
+              const w = batch[idx];
+              strangenessMap.set(w.word_id || w.lemma, r.strangeness);
+            });
+          } catch (e) {
+            console.error('Failed to calculate strangeness batch:', e);
+          }
+        }
+
+        // 更新 tokens 的陌生度
+        setTokens(prev => prev.map(t => {
+          if (!t.is_word) return t;
+          const key = t.word_id || t.lemma;
+          const strangeness = strangenessMap.get(key);
+          if (strangeness !== undefined) {
+            return { ...t, strangeness };
+          }
+          return t;
+        }));
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -190,6 +232,8 @@ export default function Reading() {
       lemma,
       detail: null, // 先不显示详情
       currentStrangeness: firstToken.strangeness || null,
+      originalStrangeness: firstToken.strangeness || null,
+      dirty: false,
     });
 
     // 后台获取详情
@@ -442,29 +486,74 @@ export default function Reading() {
                 <span className={`px-2 py-0.5 text-xs rounded ${sBg(selectionMenu.currentStrangeness) || 'bg-gray-100 dark:bg-gray-700'} ${sFg(selectionMenu.currentStrangeness) || 'text-gray-600 dark:text-gray-300'}`}>
                   {sLabel(selectionMenu.currentStrangeness) || selectionMenu.currentStrangeness}
                 </span>
+                {selectionMenu.dirty && <span className="text-xs text-orange-500">(未提交)</span>}
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 mb-2">
                 <button
-                  onClick={() => handleSelectionStrangenessDirection('down')}
+                  onClick={() => {
+                    const newVal = Math.max(1, selectionMenu.currentStrangeness - 2);
+                    setSelectionMenu(prev => prev ? { ...prev, currentStrangeness: newVal, dirty: true } : null);
+                  }}
                   disabled={selectionMenu.currentStrangeness <= 1}
                   className="flex-1 px-2 py-2 text-xs bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   降低 ↓
                 </button>
                 <button
-                  onClick={() => setSelectionMenu(null)}
+                  onClick={() => {
+                    setSelectionMenu(prev => prev ? { ...prev, currentStrangeness: selectionMenu.originalStrangeness, dirty: true } : null);
+                  }}
                   className="flex-1 px-2 py-2 text-xs bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
                 >
-                  保持
+                  复原
                 </button>
                 <button
-                  onClick={() => handleSelectionStrangenessDirection('up')}
+                  onClick={() => {
+                    const newVal = Math.min(9, selectionMenu.currentStrangeness + 2);
+                    setSelectionMenu(prev => prev ? { ...prev, currentStrangeness: newVal, dirty: true } : null);
+                  }}
                   disabled={selectionMenu.currentStrangeness >= 9}
                   className="flex-1 px-2 py-2 text-xs bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   提高 ↑
                 </button>
               </div>
+              {selectionMenu.dirty && (
+                <button
+                  onClick={async () => {
+                    if (!selectionMenu) return;
+                    const wordId = selectionMenu.wordId;
+                    const tokenText = selectionMenu.text;
+                    const current = selectionMenu.currentStrangeness;
+                    const original = selectionMenu.originalStrangeness;
+
+                    try {
+                      if (wordId) {
+                        await api.put(`/vocab/${wordId}/strangeness`, {
+                          direction: current > original ? 'up' : current < original ? 'down' : 'keep',
+                          current_strangeness: original,
+                        });
+                      } else {
+                        const addResult = await api.post('/dictionary/auto-add', { word: tokenText });
+                        if (addResult?.data?.word_id) {
+                          const newWordId = addResult.data.word_id;
+                          await api.put(`/vocab/${newWordId}/strangeness`, {
+                            direction: current > original ? 'up' : current < original ? 'down' : 'keep',
+                            current_strangeness: original,
+                          });
+                        }
+                      }
+                      setSelectionMenu(null);
+                      loadArticle();
+                    } catch (e) {
+                      console.error('Failed to submit strangeness:', e);
+                    }
+                  }}
+                  className="w-full px-2 py-2 text-xs bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors"
+                >
+                  提交修改
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -474,7 +563,14 @@ export default function Reading() {
               {STRANGENESS_LEVELS.map(level => (
                 <button
                   key={level}
-                  onClick={() => handleSelectionStrangeness(level)}
+                  onClick={() => {
+                    setSelectionMenu(prev => prev ? {
+                      ...prev,
+                      currentStrangeness: level,
+                      originalStrangeness: level,
+                      dirty: false,
+                    } : null);
+                  }}
                   className={`px-3 py-2 text-xs rounded transition-colors text-left ${STRANGENESS_BG[level]} ${STRANGENESS_FG[level]} hover:opacity-80`}
                 >
                   {STRANGENESS[level].label}
@@ -528,42 +624,19 @@ export default function Reading() {
               )}
 
               {/* 释义 */}
-              {selectionMenu.detail.senses && selectionMenu.detail.senses.length > 0 ? (
-                <div>
-                  <label className="text-sm text-gray-500 dark:text-gray-400">
-                    释义
-                    {selectionMenu.detail.senses.length > 1 && (
-                      <span className="ml-2 text-xs text-blue-500">(多义词)</span>
-                    )}
-                  </label>
-                  <div className="mt-1 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
-                    {(() => {
-                      const sense = selectionMenu.detail.senses[0];
-                      const defText = sense.definition_en || sense.definitions?.[0]?.definition || '';
-                      return (
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            {sense.pos && (
-                              <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">
-                                {sense.pos}
-                              </span>
-                            )}
-                            {defText && <p className="text-sm flex-1">{defText}</p>}
-                          </div>
-                          {sense.translation && (
-                            <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{sense.translation}</p>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </div>
-              ) : selectionMenu.detail.translation ? (
+              {(selectionMenu.detail.translation || selectionMenu.detail.definition_en) && (
                 <div>
                   <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
-                  <p className="mt-1">{selectionMenu.detail.translation}</p>
+                  <div className="mt-1 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
+                    {selectionMenu.detail.definition_en && (
+                      <p className="text-sm">{selectionMenu.detail.definition_en}</p>
+                    )}
+                    {selectionMenu.detail.translation && (
+                      <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{selectionMenu.detail.translation}</p>
+                    )}
+                  </div>
                 </div>
-              ) : null}
+              )}
 
               {/* 难度级别 */}
               {selectionMenu.detail.standard_level !== null && (
@@ -615,29 +688,63 @@ export default function Reading() {
                   <span className={`px-2 py-0.5 text-sm rounded ${sBg(selectionMenu.currentStrangeness) || 'bg-gray-100 dark:bg-gray-700'} ${sFg(selectionMenu.currentStrangeness) || 'text-gray-600 dark:text-gray-300'}`}>
                     {sLabel(selectionMenu.currentStrangeness) || selectionMenu.currentStrangeness}
                   </span>
+                  {selectionMenu.dirty && <span className="text-xs text-orange-500">(未提交)</span>}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 mb-2">
                   <button
-                    onClick={() => handleSelectionStrangenessDirection('down')}
+                    onClick={() => {
+                      const newVal = Math.max(1, selectionMenu.currentStrangeness - 2);
+                      setSelectionMenu(prev => prev ? { ...prev, currentStrangeness: newVal, dirty: true } : null);
+                    }}
                     disabled={selectionMenu.currentStrangeness <= 1}
                     className="flex-1 px-3 py-2 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     降低 ↓
                   </button>
                   <button
-                    onClick={() => setSelectionMenu(null)}
+                    onClick={() => {
+                      setSelectionMenu(prev => prev ? { ...prev, currentStrangeness: selectionMenu.originalStrangeness, dirty: true } : null);
+                    }}
                     className="flex-1 px-3 py-2 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
                   >
-                    保持
+                    复原
                   </button>
                   <button
-                    onClick={() => handleSelectionStrangenessDirection('up')}
+                    onClick={() => {
+                      const newVal = Math.min(9, selectionMenu.currentStrangeness + 2);
+                      setSelectionMenu(prev => prev ? { ...prev, currentStrangeness: newVal, dirty: true } : null);
+                    }}
                     disabled={selectionMenu.currentStrangeness >= 9}
                     className="flex-1 px-3 py-2 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     提高 ↑
                   </button>
                 </div>
+                {selectionMenu.dirty && (
+                  <button
+                    onClick={async () => {
+                      if (!selectionMenu) return;
+                      const wordId = selectionMenu.wordId;
+                      const current = selectionMenu.currentStrangeness;
+                      const original = selectionMenu.originalStrangeness;
+                      try {
+                        if (wordId) {
+                          await api.put(`/vocab/${wordId}/strangeness`, {
+                            direction: current > original ? 'up' : current < original ? 'down' : 'keep',
+                            current_strangeness: original,
+                          });
+                        }
+                        setSelectionMenu(null);
+                        loadArticle();
+                      } catch (e) {
+                        console.error('Failed to submit strangeness:', e);
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-sm bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors"
+                  >
+                    提交修改
+                  </button>
+                )}
               </div>
             </div>
           </div>

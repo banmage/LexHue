@@ -13,7 +13,7 @@ const express = require('express');
 const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const { getUserDbWithAttach } = require('../database/connection');
-const { parseWithStrangeness } = require('../services/textParser');
+const { parseWithStrangeness, parse } = require('../services/textParser');
 const { adjustStrangeness } = require('../services/strangeness');
 
 // POST /api/articles - Import article
@@ -37,11 +37,13 @@ router.post('/', (req, res, next) => {
     const articleId = uuidv4();
     const now = new Date().toISOString();
 
-    // Parse and tokenize
-    const tokens = parseWithStrangeness(content);
+    // Compute content hash for cache invalidation
+    const crypto = require('crypto');
+    const contentHash = crypto.createHash('md5').update(content).digest('hex');
 
-    // Count new words (strangeness >= 5)
-    const wordTokens = tokens.filter(t => t.is_word && t.strangeness >= 5);
+    // Step 1: Parse and tokenize only (no strangeness calculation)
+    const tokens = parse(content);
+    const wordTokens = tokens.filter(t => t.is_word);
     const newWordCount = new Set(wordTokens.map(t => t.word_id || t.lemma)).size;
 
     // Handle tags
@@ -55,10 +57,11 @@ router.post('/', (req, res, next) => {
     }
 
     db.prepare(
-      'INSERT INTO articles (article_id, title, content, tags, new_word_count, first_study_time, last_study_time) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(articleId, title, content, tagsStr, newWordCount, now, now);
+      'INSERT INTO articles (article_id, title, content, content_hash, tags, new_word_count, first_study_time, last_study_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(articleId, title, content, contentHash, tagsStr, newWordCount, now, now);
 
-    // Update tag counts for new tags
+    // Clear token cache for this article (if re-importing)
+    db.prepare('DELETE FROM article_token_cache WHERE content_hash = ?').run(contentHash);
     if (tagsStr) {
       try {
         const tagList = JSON.parse(tagsStr);
@@ -74,7 +77,7 @@ router.post('/', (req, res, next) => {
 
     res.json({
       success: true,
-      data: { articleId, tokenized: tokens, newWordCount },
+      data: { articleId, newWordCount },
       error: null,
     });
   } catch (e) {
@@ -142,8 +145,8 @@ router.get('/:id', (req, res, next) => {
     }
 
     if (!tokens) {
-      // Cache miss or content changed — re-tokenize
-      tokens = parseWithStrangeness(article.content);
+      // Cache miss or content changed — re-parse (no strangeness calculation)
+      tokens = parse(article.content);
       const tokensJson = JSON.stringify(tokens);
       const now = new Date().toISOString();
       // Upsert cache
@@ -163,6 +166,28 @@ router.get('/:id', (req, res, next) => {
       data: { ...article, tokenized: tokens, annotations },
       error: null,
     });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/articles/:id/calculate-strangeness - Batch calculate strangeness for words
+router.post('/:id/calculate-strangeness', async (req, res, next) => {
+  try {
+    const db = getUserDbWithAttach();
+    const { words } = req.body; // [{word_id, lemma, standard_level}]
+    if (!words || !Array.isArray(words)) {
+      return res.json({ success: true, data: [], error: null });
+    }
+
+    const { batchCalcStrangeness } = require('../services/strangeness');
+    const results = batchCalcStrangeness(words.map(w => ({
+      word_id: w.word_id || null,
+      standard_level: w.standard_level ?? null,
+      is_phrase: false,
+    })));
+
+    res.json({ success: true, data: results, error: null });
   } catch (e) {
     next(e);
   }

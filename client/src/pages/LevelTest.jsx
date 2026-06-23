@@ -189,7 +189,20 @@ export default function LevelTest() {
               L{level}
             </span>
           </div>
-          <div className="prose dark:prose-invert max-w-none leading-relaxed whitespace-pre-wrap text-base select-text">
+          <div
+            className="prose dark:prose-invert max-w-none leading-relaxed whitespace-pre-wrap text-base select-text"
+            onClick={(e) => {
+              // 点击单词弹出详情
+              const target = e.target;
+              if (target.dataset && target.dataset.wordId) {
+                const token = text.tokens.find(t => t.word_id === target.dataset.wordId && t.start_char <= target.dataset.startChar && t.end_char >= target.dataset.endChar);
+                if (token) {
+                  setSelectedToken(token);
+                  setShowVocabPopup(true);
+                }
+              }
+            }}
+          >
             {text.tokens && text.tokens.length > 0 ? (
               renderTokens(text.tokens, [], null, new Set())
             ) : (
@@ -245,18 +258,46 @@ export default function LevelTest() {
         </div>
       </div>
 
-      {/* Vocab Detail Popup */}
+      {/* Vocab Detail Popup - 只读模式 */}
       {showVocabPopup && (
-        <VocabDetailPopup
-          token={selectedToken}
-          wordId={selectedToken?.word_id}
-          lemma={selectedToken?.lemma}
-          onClose={() => {
-            setShowVocabPopup(false);
-            setSelectedToken(null);
-          }}
-          onStrangenessChange={() => {}}
-        />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={() => { setShowVocabPopup(false); setSelectedToken(null); }}>
+          <div className="absolute inset-0 bg-black/30" />
+          <div className="relative bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-lg w-full max-h-[80vh] overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-bold">{selectedToken?.text}</h3>
+              <button onClick={() => { setShowVocabPopup(false); setSelectedToken(null); }} className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700">✕</button>
+            </div>
+            {selectedToken?.translation && (
+              <div className="mb-3">
+                <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
+                <p className="mt-1 text-sm">{selectedToken.translation}</p>
+              </div>
+            )}
+            {selectedToken?.definition_en && (
+              <div className="mb-3">
+                <label className="text-sm text-gray-500 dark:text-gray-400">英文释义</label>
+                <p className="mt-1 text-sm">{selectedToken.definition_en}</p>
+              </div>
+            )}
+            {selectedToken?.pos && (
+              <div className="mb-3">
+                <label className="text-sm text-gray-500 dark:text-gray-400">词性</label>
+                <p className="mt-1 text-sm">{selectedToken.pos}</p>
+              </div>
+            )}
+            {selectedToken?.standard_level !== null && selectedToken?.standard_level !== undefined && (
+              <div className="mb-3">
+                <label className="text-sm text-gray-500 dark:text-gray-400">难度级别</label>
+                <p className="mt-1">
+                  <span className="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-sm">L{selectedToken.standard_level}</span>
+                </p>
+              </div>
+            )}
+            <div className="mt-4 pt-3 border-t border-gray-200 dark:border-gray-700">
+              <p className="text-xs text-gray-400">测评模式下不可修改陌生度</p>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

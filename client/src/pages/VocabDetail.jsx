@@ -66,10 +66,6 @@ export default function VocabDetail() {
     );
   }
 
-  // 兼容新旧 senses 格式
-  const senses = detail?.senses || [];
-  const hasSenses = senses.length > 0;
-
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <button onClick={() => navigate('/vocab')} className="text-sm text-blue-600 dark:text-blue-400 hover:underline">
@@ -99,42 +95,14 @@ export default function VocabDetail() {
           </div>
         )}
 
-        {/* 释义 / Senses */}
-        {hasSenses ? (
-          <div className="mb-4">
-            <label className="text-sm text-gray-500 dark:text-gray-400">
-              释义
-              {senses.length > 1 && <span className="ml-2 text-xs text-blue-500">(多义词)</span>}
-            </label>
-            <div className="mt-2 space-y-2">
-              {senses.map((sense, idx) => {
-                const defText = sense.definition_en || sense.definitions?.[0]?.definition || '';
-                const exampleText = sense.example || sense.definitions?.[0]?.example;
-                return (
-                  <div key={idx} className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
-                    <div className="flex items-center gap-2 mb-1">
-                      {sense.pos && (
-                        <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">{sense.pos}</span>
-                      )}
-                      {defText && <p className="text-sm flex-1">{defText}</p>}
-                    </div>
-                    {sense.translation && (
-                      <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{sense.translation}</p>
-                    )}
-                    {exampleText && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 italic">"{exampleText}"</p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : detail?.translation ? (
+        {/* 释义 */}
+        {(detail?.translation || detail?.definition_en) && (
           <div className="mb-4">
             <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
-            <p className="mt-1">{detail.translation}</p>
+            {detail?.translation && <p className="mt-1">{detail.translation}</p>}
+            {detail?.definition_en && <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">{detail.definition_en}</p>}
           </div>
-        ) : null}
+        )}
 
         {/* 单词难度（基于 COCA 词频，所有用户共享） */}
         {detail?.standard_level !== null && detail?.standard_level !== undefined && (

@@ -26,21 +26,8 @@ function getTooltip(token) {
 
   const parts = [];
 
-  // 优先用 best_sense 的翻译
-  if (token.best_sense) {
-    const sense = token.best_sense;
-    if (sense.translation) {
-      parts.push(sense.translation);
-    } else if (sense.definition_en) {
-      parts.push(sense.definition_en.substring(0, 80));
-    }
-    if (sense.pos) {
-      parts.unshift(`(${sense.pos})`);
-    }
-  }
-
-  // 回退到 token 级别的翻译
-  if (parts.length === 0 && token.translation) {
+  // 用 token 级别的翻译
+  if (token.translation) {
     parts.push(token.translation);
   }
 
@@ -86,6 +73,9 @@ const WordToken = React.memo(function WordToken({ token, hasAnnotation, onClick,
       } ${oovClass}`}
       onClick={handleClick}
       title={getTooltip(token)}
+      data-word-id={token.word_id || ''}
+      data-start-char={token.start_char ?? ''}
+      data-end-char={token.end_char ?? ''}
     >
       {token.text}
     </span>

@@ -1,12 +1,62 @@
 [
-  {"level":1,"text_id":"lt001","title":"A Day at the Park","content":"It was a beautiful day in the park. The sun was shining and the birds were singing. A young girl was playing with her dog. She threw a ball and the dog ran to get it. They played together for a long time. The girl was very happy. She liked to spend time in the park with her best friend."},
-  {"level":2,"text_id":"lt002","title":"Learning English","content":"Many people around the world want to learn English. It is one of the most important languages for business and travel. Students should practice every day. They can read books, watch movies, and talk to other people. It takes time and effort, but the result is worth it. Never give up on your goals."},
-  {"level":3,"text_id":"lt003","title":"The History of Computers","content":"Computers have changed the way we live and work. The first computers were very large and could only do simple calculations. Over time, they became smaller and more powerful. Today, we carry computers in our pockets. The development of the internet has connected people across the world. Information can now be shared almost instantly."},
-  {"level":4,"text_id":"lt004","title":"Climate Change and Society","content":"Climate change is one of the most pressing issues facing humanity today. Scientists have shown that human activities, particularly the burning of fossil fuels, have led to a significant increase in global temperatures. Governments around the world are working to reduce carbon emissions through new policies and technologies. However, the challenge requires cooperation between nations, industries, and individuals. The decisions we make today will have a lasting impact on future generations."},
-  {"level":5,"text_id":"lt005","title":"Artificial Intelligence in Healthcare","content":"Artificial intelligence is transforming the healthcare industry in unprecedented ways. Machine learning algorithms can now analyze medical images with accuracy that rivals experienced physicians. These systems help doctors detect diseases earlier and recommend personalized treatment plans. However, the integration of AI into clinical practice raises important ethical questions about patient privacy, algorithmic bias, and the role of human judgment in medical decision-making. As the technology continues to evolve, policymakers must establish appropriate regulations to ensure that AI serves the public interest while minimizing potential harms."},
-  {"level":6,"text_id":"lt006","title":"The Philosophy of Language","content":"The relationship between language and thought has been a central concern of philosophers for centuries. Some theorists argue that language fundamentally shapes our perception of reality, a position known as linguistic relativity. Others maintain that thought is independent of language and that words merely serve as labels for pre-existing concepts. Contemporary research in cognitive science has provided evidence supporting both perspectives, suggesting that the interaction between language and cognition is more complex than previously understood. The implications of this debate extend to fields as diverse as education, artificial intelligence, and cross-cultural communication."},
-  {"level":7,"text_id":"lt007","title":"Quantum Computing and Cryptography","content":"Quantum computing represents a paradigm shift in computational theory, leveraging the principles of quantum mechanics to process information in fundamentally new ways. Unlike classical bits, which exist in a state of either zero or one, quantum bits can exist in superpositions of both states simultaneously. This property enables quantum computers to perform certain calculations exponentially faster than their classical counterparts. The implications for cryptography are profound: many of the encryption protocols that currently secure digital communications could become vulnerable to quantum attacks. Researchers are actively developing post-quantum cryptographic algorithms designed to resist such threats, but the transition presents significant technical and logistical challenges."},
-  {"level":8,"text_id":"lt008","title":"Epistemological Foundations of Scientific Inquiry","content":"The epistemological underpinnings of scientific methodology have been subjected to rigorous philosophical scrutiny since the Enlightenment. Positivists contend that genuine knowledge derives exclusively from empirical observation and logical analysis, whereas constructivists argue that scientific facts are socially negotiated rather than objectively discovered. Thomas Kuhn's theory of paradigm shifts introduced the notion that scientific progress occurs through revolutionary transformations rather than cumulative accumulation of knowledge. More recently, post-normal science has extended these debates to address situations of high uncertainty and value pluralism, particularly in the context of environmental policy and public health."},
-  {"level":9,"text_id":"lt009","title":"Neuroplasticity and Cognitive Rehabilitation","content":"Contemporary neuroscience has demonstrated that the adult brain retains a remarkable capacity for structural and functional reorganization, a phenomenon termed neuroplasticity. This discovery has fundamentally altered our understanding of recovery following neurological injury. Cognitive rehabilitation protocols now leverage principles of experience-dependent plasticity to promote compensatory neural reorganization. Transcranial magnetic stimulation and other neuromodulatory techniques have shown preliminary efficacy in augmenting rehabilitation outcomes, though the mechanisms underlying these effects remain incompletely characterized. The heterogeneity of lesion profiles and individual differences in plasticity potential necessitate increasingly personalized therapeutic approaches."},
-  {"level":10,"text_id":"lt010","title":"Metamathematical Implications of Incompleteness Theorems","content":"Godel's incompleteness theorems constitute one of the most profound results in the foundations of mathematics, establishing inherent limitations on the power of formal axiomatic systems. The first incompleteness theorem demonstrates that any consistent formal system capable of expressing basic arithmetic contains true statements that cannot be proved within the system itself. The second theorem shows that such a system cannot prove its own consistency. These results have far-reaching implications for the philosophy of mathematics, the theory of computation, and our understanding of the nature of mathematical truth. Subsequent work by Turing, Church, and others has further delineated the boundaries of formal provability and algorithmic decidability."}
+  {
+    "level": 1,
+    "text_id": "lt001",
+    "title": "My Family",
+    "content": "I have a family. My dad is tall. My mom is nice. I have a brother. He is six. I have a sister. She is ten. We have a dog. The dog is big. We like to play. We play in the park. I love my family."
+  },
+  {
+    "level": 2,
+    "text_id": "lt002",
+    "title": "A Rainy Day",
+    "content": "Today it is rainy. I stay at home. I read a book. My cat sits on my lap. She is warm and soft. My mom makes soup. It smells good. After lunch, the rain stops. I go outside. I see a rainbow. It has many colors. I am happy."
+  },
+  {
+    "level": 3,
+    "text_id": "lt003",
+    "title": "My School Day",
+    "content": "I wake up at seven every morning. I eat breakfast and walk to school. My first class is math. It is hard but interesting. Then we have English. I like reading stories. At noon, I eat lunch with my friends. In the afternoon, we have science. We do fun experiments. After school, I play soccer. Then I go home and do my homework."
+  },
+  {
+    "level": 4,
+    "text_id": "lt004",
+    "title": "Healthy Living",
+    "content": "Eating well and staying active are important for good health. Try to eat plenty of fruits and vegetables every day. Drink water instead of sugary drinks. Exercise for at least thirty minutes daily. Walking, swimming, and cycling are all great choices. Getting enough sleep is also essential. Most adults need seven to eight hours per night. Small changes in your daily routine can make a big difference over time."
+  },
+  {
+    "level": 5,
+    "text_id": "lt005",
+    "title": "The Ocean",
+    "content": "The ocean covers more than seventy percent of Earth's surface. It is home to millions of species, from tiny plankton to enormous whales. Ocean currents influence weather patterns around the world. Unfortunately, human activities have harmed many marine ecosystems. Plastic pollution threatens sea life, and rising temperatures cause coral bleaching. Scientists are working to understand these challenges and develop solutions. Protecting the ocean requires cooperation between governments, businesses, and individuals."
+  },
+  {
+    "level": 6,
+    "text_id": "lt006",
+    "title": "The Industrial Revolution",
+    "content": "The Industrial Revolution marked a major turning point in history. Beginning in Britain in the late eighteenth century, it transformed economies based on agriculture and handicrafts into ones dominated by machine manufacturing. Steam power and mechanized textile production were among the key innovations. Urbanization accelerated as workers migrated from rural areas to factory towns. While industrialization raised living standards over time, it also brought harsh working conditions, child labor, and environmental degradation. These problems eventually led to labor reforms and regulatory legislation."
+  },
+  {
+    "level": 7,
+    "text_id": "lt007",
+    "title": "Democracy and Governance",
+    "content": "Democracy is a system of government in which power is vested in the people, who exercise it directly or through elected representatives. The principles of popular sovereignty, political equality, and majority rule distinguish democratic regimes from authoritarian ones. However, the mere existence of elections does not guarantee a healthy democracy. Free press, independent judiciary, and protection of minority rights are equally essential. In recent decades, many established democracies have faced challenges including political polarization, declining trust in institutions, and the influence of money in politics."
+  },
+  {
+    "level": 8,
+    "text_id": "lt008",
+    "title": "Economic Globalization",
+    "content": "Economic globalization refers to the increasing interdependence of national economies through cross-border trade, investment, and capital flows. Advances in transportation and communication technology have dramatically reduced the costs of international commerce. Multinational corporations now coordinate production networks spanning dozens of countries. While globalization has lifted hundreds of millions out of poverty, it has also generated significant inequality. Critics argue that it undermines labor standards, erodes local cultures, and gives corporations excessive power over governments. The debate over globalization's net benefits remains one of the most consequential policy discussions of our era."
+  },
+  {
+    "level": 9,
+    "text_id": "lt009",
+    "title": "Consciousness and the Brain",
+    "content": "The relationship between consciousness and neural activity remains one of the deepest unsolved problems in science. Neuroscientists have identified correlations between specific brain states and subjective experiences, yet the mechanism by which physical processes give rise to phenomenal consciousness remains elusive. Some researchers propose that consciousness emerges from integrated information processing across distributed neural networks. Others argue that current physical theories are fundamentally inadequate to explain subjective experience. The hard problem of consciousness, as philosopher David Chalmers termed it, challenges our basic assumptions about the nature of reality and the limits of scientific explanation."
+  },
+  {
+    "level": 10,
+    "text_id": "lt010",
+    "title": "The Limits of Formal Systems",
+    "content": "In 1931, Kurt Gödel published his incompleteness theorems, demonstrating that any consistent formal system capable of basic arithmetic must contain true statements that cannot be proved within the system. This result shattered the hope, championed by Hilbert and others, that all mathematical truth could be captured by a single complete and consistent axiomatic framework. Turing's subsequent work on the halting problem established fundamental limits on algorithmic computation. These discoveries reveal an inherent tension between the power of formal methods and the incompleteness of any single system. They suggest that mathematical understanding requires not just mechanical proof but also creative insight that transcends any fixed set of rules."
+  }
 ]

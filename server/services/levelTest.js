@@ -3,19 +3,19 @@
  * State machine for determining user's English level.
  */
 
+const { v4: uuidv4 } = require('uuid');
 const { getUserDbWithAttach } = require('../database/connection');
 const fs = require('fs');
 const path = require('path');
-const { parseWithStrangeness } = require('./textParser');
-const { batchCalcStrangeness } = require('./strangeness');
 
-// Load level test texts from seed data
+// Load level test texts from precomputed data
 let levelTexts = null;
 
 function getLevelTexts() {
   if (!levelTexts) {
-    const filePath = path.join(__dirname, '..', 'database', 'seed', 'level_texts.json');
+    const filePath = path.join(__dirname, '..', 'database', 'seed', 'level_texts_precomputed.json');
     levelTexts = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    console.log('[level-test] Loaded precomputed texts:', levelTexts.length);
   }
   return levelTexts;
 }
@@ -41,23 +41,6 @@ const sessions = new Map();
  * Tokenize content using a specific user level for strangeness calculation.
  * Returns tokens array with strangeness data.
  */
-function tokenizeWithLevel(content, level) {
-  const db = getUserDbWithAttach();
-  // Temporarily override user_level in config
-  const original = db.prepare("SELECT value FROM config WHERE key = 'user_level'").get();
-  db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('user_level', ?)").run(String(level));
-  try {
-    return parseWithStrangeness(content);
-  } finally {
-    // Restore original value
-    if (original) {
-      db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('user_level', ?)").run(original.value);
-    } else {
-      db.prepare("DELETE FROM config WHERE key = 'user_level'").run();
-    }
-  }
-}
-
 function generateSessionId() {
   return 'lt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 }
@@ -74,7 +57,11 @@ function startTest() {
   const startLevel = 4;
   const textObj = texts.find(t => t.level === startLevel);
 
-  const tokens = textObj ? tokenizeWithLevel(textObj.content, startLevel) : null;
+  // Use precomputed tokens and strangeness
+  const tokens = textObj ? textObj.tokens.map(tk => ({
+    ...tk,
+    strangeness: textObj.levels[startLevel][textObj.tokens.indexOf(tk)] ?? 1,
+  })) : null;
 
   const session = {
     sessionId,
@@ -196,16 +183,20 @@ function submitFeedback(sessionId, level, feedback) {
     };
   }
 
-  // Get next text
+  // Get next text - use precomputed data
   const texts = getLevelTexts();
   const textObj = texts.find(t => t.level === session.currentLevel);
-  const tokens = textObj ? tokenizeWithLevel(textObj.content, session.currentLevel) : null;
+  const nextLevel = session.currentLevel;
+  const tokens = textObj ? textObj.tokens.map(tk => ({
+    ...tk,
+    strangeness: textObj.levels[nextLevel][textObj.tokens.indexOf(tk)] ?? 1,
+  })) : null;
 
   return {
     completed: false,
     cancelled: false,
     finalLevel: null,
-    nextLevel: session.currentLevel,
+    nextLevel: nextLevel,
     text: textObj ? { text_id: textObj.text_id, title: textObj.title, content: textObj.content, tokens } : null,
     asked: session.asked,
   };

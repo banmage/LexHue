@@ -12,9 +12,12 @@ const { startTest, submitFeedback, getSession } = require('../services/levelTest
 // POST /api/level-test/start
 router.post('/start', (req, res, next) => {
   try {
+    console.log('[level-test] startTest called');
     const result = startTest();
+    console.log('[level-test] startTest result:', result?.sessionId, 'tokens:', result?.text?.tokens?.length);
     res.json({ success: true, data: result, error: null });
   } catch (e) {
+    console.error('[level-test] startTest error:', e.message, e.stack);
     next(e);
   }
 });

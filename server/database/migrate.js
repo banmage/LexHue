@@ -32,18 +32,9 @@ const MIGRATIONS = [
   },
   {
     version: 3,
-    description: 'Add senses column to dictionary table',
+    description: '(removed - senses column no longer needed)',
     up: (db) => {
-      try {
-        const config = require('../config');
-        try { db.exec(`ATTACH DATABASE '${config.dictionaryDbPath}' AS dict`); } catch (e) { /* attached */ }
-        const cols = db.prepare("PRAGMA dict.table_info(dictionary)").all();
-        const hasSenses = cols.some(c => c.name === 'senses');
-        if (!hasSenses) {
-          db.exec("ALTER TABLE dict.dictionary ADD COLUMN senses TEXT");
-          console.log('[MIGRATE] Added senses column');
-        }
-      } catch (e) { console.log('[MIGRATE] Skipping v3:', e.message); }
+      // senses column removed - no-op
     }
   },
   {

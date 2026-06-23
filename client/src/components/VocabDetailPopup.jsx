@@ -9,14 +9,14 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isOOV, setIsOOV] = useState(false);
-  const [currentStrangeness, setCurrentStrangeness] = useState(null);
+  const [originalStrangeness, setOriginalStrangeness] = useState(null); // 原始值（从后端获取）
+  const [currentStrangeness, setCurrentStrangeness] = useState(null);   // 当前显示值（可能未提交）
+  const [dirty, setDirty] = useState(false); // 是否有未提交的修改
   const [showSuccess, setShowSuccess] = useState(false);
   // OOV单词添加表单
-  const [oovForm, setOovForm] = useState({ translation: '', phonetic: '', pos: '', all_pos: [], senses: null });
+  const [oovForm, setOovForm] = useState({ translation: '', phonetic: '', pos: '', all_pos: [] });
   const [saving, setSaving] = useState(false);
   const [autoFilled, setAutoFilled] = useState(false);
-  // Sense disambiguation state
-  const [activeSenseIdx, setActiveSenseIdx] = useState(0);
 
   const fetchDetail = useCallback(async () => {
     const lookupId = wordId || lemma || token?.text;
@@ -46,12 +46,14 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
         setIsOOV(true);
       } finally {
         setCurrentStrangeness(token?.strangeness || null);
+        setOriginalStrangeness(token?.strangeness || null);
         setLoading(false);
       }
     } else {
       setDetail(null);
       setIsOOV(true);
       setCurrentStrangeness(token?.strangeness || null);
+      setOriginalStrangeness(token?.strangeness || null);
       setLoading(false);
     }
   }, [wordId, lemma, token]);
@@ -104,7 +106,6 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
         definition_en: oovForm.definition_en || null,
         phonetic_us: oovForm.phonetic || null,
         standard_level: 5,
-        senses: oovForm.senses || null,
       });
       // 刷新页面数据
       onStrangenessChange && onStrangenessChange();
@@ -139,7 +140,6 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
         phonetic: zhData.phonetic_us || zhData.phonetic_uk || enData.phonetic || '',
         pos: enData.pos || '',
         all_pos: enData.all_pos || [],
-        senses: enData.senses || null,
       });
       setAutoFilled(true);
     } catch (err) {
@@ -252,32 +252,7 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                     )}
                   </button>
 
-                  {autoFilled && oovForm.senses && oovForm.senses.length > 0 ? (
-                    <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 text-sm">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-blue-600 dark:text-blue-400 font-medium">
-                          英文释义
-                          {oovForm.senses.length > 1 && (
-                            <span className="ml-1 text-xs text-gray-400">(多义词，已按常用度排序)</span>
-                          )}
-                        </span>
-                        {oovForm.phonetic && (
-                          <span className="text-xs text-gray-500 dark:text-gray-400">{oovForm.phonetic}</span>
-                        )}
-                      </div>
-                      {oovForm.senses.map((sense, idx) => (
-                        <div key={idx} className={`${idx > 0 ? 'mt-2 pt-2 border-t border-blue-200 dark:border-blue-800' : ''}`}>
-                          <span className="px-1.5 py-0.5 bg-blue-600 text-white text-xs rounded mr-1">{sense.pos}</span>
-                          <span className="text-gray-700 dark:text-gray-300 text-xs leading-relaxed">
-                            {sense.definitions[0]?.definition}
-                          </span>
-                          {sense.definitions[0]?.example && (
-                            <p className="text-xs text-gray-400 mt-0.5 italic">"{sense.definitions[0].example}"</p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : autoFilled && oovForm.definition_en && (
+                  {autoFilled && oovForm.definition_en && (
                     <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 text-sm">
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-blue-600 dark:text-blue-400 font-medium">英文释义</span>
@@ -434,84 +409,21 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                 </div>
               )}
 
-              {/* 释义 - with sense disambiguation */}
-              {detail.senses && detail.senses.length > 0 ? (
+              {/* 释义 */}
+              {(detail.translation || detail.definition_en) && (
                 <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="text-sm text-gray-500 dark:text-gray-400">
-                      释义
-                      {detail.senses.length > 1 && (
-                        <span className="ml-2 text-xs text-blue-500">(多义词 · 已按上下文排序)</span>
-                      )}
-                    </label>
-                  </div>
-
-                  {/* Active sense display */}
-                  {(() => {
-                    const activeSense = detail.senses[activeSenseIdx] || detail.senses[0];
-                    // 兼容新旧格式: 新格式用 definition_en, 旧格式用 definitions[0].definition
-                    const defText = activeSense.definition_en || activeSense.definitions?.[0]?.definition || '';
-                    const exampleText = activeSense.example || activeSense.definitions?.[0]?.example;
-                    return (
-                      <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3">
-                        <div className="flex items-center gap-2 mb-1">
-                          {activeSense.pos && (
-                            <span className="px-2 py-0.5 bg-blue-600 text-white text-xs rounded font-medium">
-                              {activeSense.pos}
-                            </span>
-                          )}
-                          {defText && (
-                            <p className="text-sm flex-1">{defText}</p>
-                          )}
-                        </div>
-                        {activeSense.translation && (
-                          <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{activeSense.translation}</p>
-                        )}
-                        {exampleText && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 italic">
-                            "{exampleText}"
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Sense tabs for polysemous words */}
-                  {detail.senses.length > 1 && (
-                    <div className="mt-3 space-y-2">
-                      <div className="flex flex-wrap gap-1">
-                        {detail.senses.map((sense, idx) => {
-                          const defText = sense.definition_en || sense.definitions?.[0]?.definition || '';
-                          return (
-                            <button
-                              key={idx}
-                              onClick={() => setActiveSenseIdx(idx)}
-                              className={`px-2 py-1 text-xs rounded transition-colors ${
-                                idx === activeSenseIdx
-                                  ? 'bg-blue-600 text-white'
-                                  : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                              }`}
-                            >
-                              {sense.pos}: {defText.substring(0, 30)}{defText.length > 30 ? '...' : ''}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                  <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
+                  {detail.definition_en && (
+                    <p className="mt-1 text-sm">{detail.definition_en}</p>
+                  )}
+                  {detail.translation && (
+                    <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{detail.translation}</p>
                   )}
                 </div>
-              ) : (
-                /* Fallback: single translation display */
-                detail.translation && (
-                  <div>
-                    <label className="text-sm text-gray-500 dark:text-gray-400">释义</label>
-                    <p className="mt-1">{detail.translation}</p>
-                  </div>
-                )
               )}
 
-              {/* 词性 (single POS display for non-sense entries) */}
-              {!detail.senses && detail.pos && (
+              {/* 词性 */}
+              {detail.pos && (
                 <div>
                   <label className="text-sm text-gray-500 dark:text-gray-400">词性</label>
                   <p className="mt-1">{detail.pos}</p>
@@ -586,7 +498,7 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
               )}
 
               {/* 陌生度操作 */}
-              {currentStrangeness !== null && (() => {
+              {currentStrangeness !== null && !showSuccess && (() => {
                 const colors = {
                   gray: 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300',
                   cyan: 'bg-cyan-100 dark:bg-cyan-900 text-cyan-700 dark:text-cyan-300',
@@ -603,29 +515,66 @@ export default function VocabDetailPopup({ token, wordId, lemma, onClose, onStra
                       <span className={`px-2 py-0.5 text-sm rounded ${colorClass}`}>
                         {cfg?.label || currentStrangeness}
                       </span>
+                      {dirty && <span className="text-xs text-orange-500">(未提交)</span>}
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 mb-2">
                       <button
-                        onClick={() => handleStrangenessChange('down')}
+                        onClick={() => {
+                          const newVal = Math.max(1, currentStrangeness - 2);
+                          setCurrentStrangeness(newVal);
+                          setDirty(true);
+                        }}
                         disabled={currentStrangeness <= 1}
                         className="flex-1 px-3 py-2 text-sm bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded-lg hover:bg-green-200 dark:hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >
                         降低 ↓
                       </button>
                       <button
-                        onClick={() => handleStrangenessChange('keep')}
+                        onClick={() => {
+                          setCurrentStrangeness(originalStrangeness);
+                          setDirty(true);
+                        }}
                         className="flex-1 px-3 py-2 text-sm bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
                       >
-                        保持
+                        复原
                       </button>
                       <button
-                        onClick={() => handleStrangenessChange('up')}
+                        onClick={() => {
+                          const newVal = Math.min(9, currentStrangeness + 2);
+                          setCurrentStrangeness(newVal);
+                          setDirty(true);
+                        }}
                         disabled={currentStrangeness >= 9}
                         className="flex-1 px-3 py-2 text-sm bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >
                         提高 ↑
                       </button>
                     </div>
+                    {dirty && (
+                      <button
+                        onClick={async () => {
+                          if (!wordId) return;
+                          try {
+                            const result = await api.put(`/vocab/${wordId}/strangeness`, {
+                              direction: currentStrangeness > originalStrangeness ? 'up' : currentStrangeness < originalStrangeness ? 'down' : 'keep',
+                              current_strangeness: originalStrangeness,
+                            });
+                            if (result?.data?.newStrangeness !== undefined) {
+                              setCurrentStrangeness(result.data.newStrangeness);
+                              setOriginalStrangeness(result.data.newStrangeness);
+                            }
+                            setDirty(false);
+                            setShowSuccess(true);
+                            onStrangenessChange && onStrangenessChange(result);
+                          } catch (err) {
+                            // 错误已在拦截器处理
+                          }
+                        }}
+                        className="w-full px-3 py-2 text-sm bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors"
+                      >
+                        提交修改
+                      </button>
+                    )}
                   </div>
                 );
               })()}

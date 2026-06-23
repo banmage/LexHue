@@ -115,7 +115,7 @@ LexHue/
 
 ## 数据说明
 
-- `server/data/dictionary.db` - 词典数据库（6万+ 词条，COCA 6万 + ECDICT 补充）
+- `server/data/dictionary.db` - 词典数据库（77万+ 词条，COCA + ECDICT + Oxford + 其他多源）
 - `server/data/userdata.db` - 用户数据（配置、词汇、文章、批注、修改日志）
 - `server/data/audio/` - 音频文件目录（按首字母分目录）
 

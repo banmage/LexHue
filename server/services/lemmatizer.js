@@ -28,12 +28,27 @@ function getLemmaMap() {
 
 /**
  * Look up a word in the dictionary by lemma
+ * Uses LRU cache to avoid repeated DB queries during batch processing
  */
+const _dictCache = new Map();
+const _dictCacheMaxSize = 50000;
+
 function lookupInDict(lemma) {
+  const key = lemma.toLowerCase();
+  if (_dictCache.has(key)) {
+    return _dictCache.get(key);
+  }
   const db = getUserDbWithAttach();
-  return db.prepare(
-    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
+  const result = db.prepare(
+    'SELECT word_id, lemma, pos, translation, definition_en, phonetic_us, phonetic_uk, standard_level, collocations, example_sentences FROM dict.dictionary WHERE lemma = ? COLLATE NOCASE'
   ).get(lemma) || null;
+  if (_dictCache.size >= _dictCacheMaxSize) {
+    // Evict oldest 25% entries
+    const keysToDelete = Array.from(_dictCache.keys()).slice(0, Math.floor(_dictCacheMaxSize * 0.25));
+    keysToDelete.forEach(k => _dictCache.delete(k));
+  }
+  _dictCache.set(key, result);
+  return result;
 }
 
 /**
@@ -205,35 +220,23 @@ function findLemma(word) {
 
   const lemmaMap = getLemmaMap();
 
-  // Step 1: Check dictionary directly first
-  const directEntry = lookupInDict(cleaned);
-  if (directEntry) {
-    // If the word itself is in dictionary with a good level (<=5), use it directly
-    // This avoids over-lemmatizing common words like "data" -> "datum"
-    if (directEntry.standard_level <= 5) {
-      return { lemma: cleaned, dictEntry: directEntry, method: 'direct' };
-    }
-  }
-
-  // Step 2: Check lemma_map (irregular forms)
+  // Step 1: Check lemma_map first (irregular forms like went->go, children->child)
   const mapKey = lemmaMap.has(cleaned) ? cleaned : (lemmaMap.has(lower) ? lower : null);
   if (mapKey) {
     const lemma = lemmaMap.get(mapKey);
     const dictEntry = lookupInDict(lemma);
     if (dictEntry) {
-      // Only use lemma_map result if it gives a better (lower) level
-      if (!directEntry || dictEntry.standard_level < directEntry.standard_level) {
-        return { lemma, dictEntry, method: 'lemma_map' };
-      }
+      return { lemma, dictEntry, method: 'lemma_map' };
     }
   }
 
-  // Step 3: If direct entry exists (even with higher level), use it
+  // Step 2: Check dictionary directly
+  const directEntry = lookupInDict(cleaned);
   if (directEntry) {
     return { lemma: cleaned, dictEntry: directEntry, method: 'direct' };
   }
 
-  // Step 4: Also try original lower (in case it was cleaned incorrectly)
+  // Step 3: Also try original lower (in case it was cleaned incorrectly)
   if (cleaned !== lower) {
     const lowerDirectEntry = lookupInDict(lower);
     if (lowerDirectEntry) {
@@ -241,7 +244,7 @@ function findLemma(word) {
     }
   }
 
-  // Step 5: Rule-based suffix stripping
+  // Step 4: Rule-based suffix stripping
   const candidates = ruleBasedStrip(cleaned);
   for (const candidate of candidates) {
     const dictEntry = lookupInDict(candidate);
@@ -250,7 +253,7 @@ function findLemma(word) {
     }
   }
 
-  // Step 6: If no candidate found, return the first candidate with dictEntry=null
+  // Step 5: If no candidate found, return the first candidate with dictEntry=null
   if (candidates.length > 0) {
     return { lemma: candidates[0], dictEntry: null, method: 'rule_nodict' };
   }
@@ -262,7 +265,7 @@ function findLemma(word) {
  * Add a new word to the dictionary.
  * Returns the created entry.
  */
-function addWordToDict({ lemma, pos = null, translation = null, definition_en = null, standard_level = 5, senses = null }) {
+function addWordToDict({ lemma, pos = null, translation = null, definition_en = null, standard_level = 5 }) {
   const db = getUserDbWithAttach();
   const id = lemma.toLowerCase();
 
@@ -271,14 +274,13 @@ function addWordToDict({ lemma, pos = null, translation = null, definition_en = 
     return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
   }
 
-  const sensesStr = senses ? JSON.stringify(senses) : null;
   const sw = id.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
   // New user-added words get a high sort_order so they appear at the end
   const sortOrder = 999999;
 
   db.prepare(
-    'INSERT INTO dict.dictionary (word_id, lemma, pos, sw, translation, definition_en, phonetic_us, phonetic_uk, static_frequency, standard_level, sort_order, collocations, example_sentences, senses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, lemma, pos, sw, translation, definition_en, null, null, 0, standard_level, sortOrder, '[]', '[]', sensesStr);
+    'INSERT INTO dict.dictionary (word_id, lemma, pos, sw, translation, definition_en, phonetic_us, phonetic_uk, standard_level, sort_order, collocations, example_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, lemma, pos, sw, translation, definition_en, null, null, standard_level, sortOrder, '[]', '[]');
 
   return db.prepare('SELECT * FROM dict.dictionary WHERE word_id = ?').get(id);
 }
@@ -396,7 +398,6 @@ async function fetchFromFreeDictionary(word) {
       all_pos: allPos,
       definition_en: combinedDefinition,
       primary_definition: primaryDefinition,
-      senses: allSenses,
       example_sentences: exampleSentences.length > 0 ? exampleSentences : null,
     };
   } catch (e) {

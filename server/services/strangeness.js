@@ -91,6 +91,11 @@ function batchCalcStrangeness(items) {
   }
 
   return items.map(item => {
+    // 1-2 字母的词直接返回最低陌生度
+    if (item.word_id && item.word_id.length <= 2) {
+      return { strangeness: 1, source: 'null' };
+    }
+
     const record = item.word_id ? vocabMap.get(item.word_id) : null;
 
     if (record && record.source_type === 'manual') {
@@ -131,10 +136,56 @@ function adjustStrangeness(current, direction) {
   return null; // Already at boundary
 }
 
+/**
+ * Batch calculate strangeness with a specific user level (without modifying config).
+ * Used by level test to pre-calculate strangeness for display.
+ */
+function batchCalcStrangenessWithLevel(items, level) {
+  const userLevel = level;
+  // Default values (same as getConfig would return)
+  const initMode = 'gradient';
+  const oovDefault = 9;
+
+  // Batch fetch all user_vocab records
+  const db = getUserDbWithAttach();
+  const wordIds = [...new Set(items.map(i => i.word_id).filter(Boolean))];
+  const vocabMap = new Map();
+
+  if (wordIds.length > 0) {
+    const placeholders = wordIds.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT * FROM user_vocab WHERE word_id IN (${placeholders})`).all(...wordIds);
+    for (const row of rows) {
+      vocabMap.set(row.word_id, row);
+    }
+  }
+
+  return items.map(item => {
+    // 1-2 字母的词直接返回最低陌生度
+    if (item.word_id && item.word_id.length <= 2) {
+      return { strangeness: 1, source: 'null' };
+    }
+
+    const record = item.word_id ? vocabMap.get(item.word_id) : null;
+
+    if (record && record.source_type === 'manual') {
+      return { strangeness: record.custom_strangeness, source: 'manual' };
+    }
+    if (!item.word_id) {
+      return { strangeness: oovDefault, source: 'null' };
+    }
+    // Always use gradient mode for level test
+    const diff = item.standard_level - userLevel;
+    if (diff <= 0) return { strangeness: 1, source: 'null' };
+    if (diff === 1) return { strangeness: 5, source: 'null' };
+    if (diff === 2) return { strangeness: 7, source: 'null' };
+    return { strangeness: 9, source: 'null' };
+  });
+}
+
 module.exports = {
   calcStrangeness,
   batchCalcStrangeness,
+  batchCalcStrangenessWithLevel,
   adjustStrangeness,
   getConfig,
-  getUserVocab,
 };

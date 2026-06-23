@@ -26,14 +26,10 @@ function initDictionaryDb() {
         definition_en TEXT,
         phonetic_us TEXT,
         phonetic_uk TEXT,
-        static_frequency INTEGER DEFAULT 0,
         standard_level INTEGER NOT NULL CHECK(standard_level BETWEEN 0 AND 9),
         sort_order INTEGER DEFAULT 0,
         collocations TEXT DEFAULT '[]',
         example_sentences TEXT DEFAULT '[]',
-        senses TEXT,
-        exchange TEXT,
-        extra TEXT,
         source TEXT
       );
       CREATE INDEX idx_dict_lemma ON dictionary(lemma);
@@ -85,12 +81,12 @@ function seedDictionary(db) {
   // Seed dictionary entries
   const dictData = JSON.parse(fs.readFileSync(path.join(seedDir, 'dictionary.json'), 'utf-8'));
   const stmt = db.prepare(
-    'INSERT OR REPLACE INTO dictionary (word_id, lemma, pos, sw, translation, phonetic_us, phonetic_uk, static_frequency, standard_level, collocations, example_sentences, senses, exchange, extra, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT OR REPLACE INTO dictionary (word_id, lemma, pos, sw, translation, phonetic_us, phonetic_uk, standard_level, collocations, example_sentences, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const insertMany = db.transaction((entries) => {
     for (const e of entries) {
       const sw = e.word_id ? e.word_id.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
-      stmt.run(e.word_id, e.lemma, e.pos, sw, e.translation, e.phonetic_us, e.phonetic_uk, e.static_frequency || 0, e.standard_level, e.collocations || '[]', e.example_sentences || '[]', e.senses || null, null, null, 'seed');
+      stmt.run(e.word_id, e.lemma, e.pos, sw, e.translation, e.phonetic_us, e.phonetic_uk, e.standard_level, e.collocations || '[]', e.example_sentences || '[]', 'seed');
     }
   });
   insertMany(dictData);
